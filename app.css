@@ -141,3 +141,29 @@ a{color:var(--verde)}
 .pino{box-shadow:0 1px 5px #000}
 }
 #painel p:empty{display:none}#painel p:empty+.linha{margin-top:12px}
+.modos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}
+.modos button{min-height:74px;border-radius:12px;background:var(--suave);display:grid;justify-items:center;align-content:center;gap:1px;font-weight:600;font-size:.875rem;line-height:1.15;padding:6px 2px 3px}
+.modos b{font-size:.9375rem;font-weight:800}
+.modos button[aria-pressed=true]{background:var(--placa);color:#fff}
+.modos svg,.anda svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.opcoes{display:grid;gap:8px;max-height:30vh;overflow-y:auto;margin-bottom:12px}
+.opcoes button{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;text-align:left;border:2px solid var(--linha);border-radius:12px;padding:9px 12px 7px;font-weight:400}
+.opcoes button[aria-pressed=true]{border-color:var(--verde);background:var(--suave)}
+.opcoes strong{font-size:1.0625rem}.opcoes small{grid-column:1/-1;font-size:.875rem;color:var(--cinza);line-height:1.3}
+.cadeia{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:1rem}.cadeia i{font-style:normal;color:var(--cinza)}
+.anda{display:inline-flex;align-items:center;font-weight:600;font-size:.875rem}.anda svg{width:19px;height:19px}
+.linhaT{flex:none;display:inline-grid;place-items:center;min-width:28px;height:28px;border-radius:6px;padding:2px 7px 0;font:800 1rem/1 Overpass,sans-serif}
+.linhaT.bola{border-radius:50%;width:28px;padding:2px 0 0}
+.chapa .linhaT{min-width:46px;height:46px;font-size:1.375rem;box-shadow:0 0 0 2px #fff}.chapa .linhaT.bola{width:46px}
+.guiando .chapa h1{font-size:1.375rem;overflow-wrap:anywhere}
+.ende{font-weight:700;font-size:1.0625rem!important}
+.passos{margin:0 0 16px;padding-left:28px}.passos li{padding:8px 0;border-bottom:1px solid var(--linha);font-size:1.0625rem;line-height:1.35}.passos small{display:block;color:var(--cinza);font-size:.9375rem}
+.copia{display:flex;align-items:center;gap:12px}.copia span{flex:1}.copia button{min-height:44px;padding:0 6px;text-decoration:underline}
+.planejando #centrar{display:none}
+.planejando .chapa>div{padding:8px 12px 6px}
+.planejando .chapa h1{font-size:1.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.planejando .chapa p{font-size:.9375rem;margin-top:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.planejando #painel{max-height:calc(100dvh - var(--abas) - var(--topo) - 150px);overflow-y:auto}
+.planejando .opcoes{max-height:24vh}
+@media (max-height:700px){.planejando .guia{display:none}.planejando .modos button{min-height:62px}.planejando .opcoes{max-height:none}}
+@media (prefers-color-scheme:dark){.linhaT{box-shadow:0 0 0 1px rgba(255,255,255,.45)}}

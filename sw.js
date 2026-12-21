@@ -1,6 +1,6 @@
-const VERSAO = 'app-2';
+const VERSAO = 'app-3';
 const MAPA = 'mapa';
-const CASCA = ['./', 'index.html', 'app.css', 'config.js', 'js/app.js', 'js/geo.js', 'js/cripto.js', 'js/sync.js', 'js/offline.js',
+const CASCA = ['./', 'index.html', 'app.css', 'config.js', 'js/app.js', 'js/geo.js', 'js/cripto.js', 'js/sync.js', 'js/offline.js', 'js/rotas.js', 'js/telarota.js',
   'mapa-estilo.json', 'roteiro.enc', 'manifest.webmanifest', 'vendor/maplibre-gl.mjs', 'vendor/maplibre-gl-worker.mjs', 'vendor/maplibre-gl.css',
   'icones/icone-180.png', 'icones/icone-192.png',
   ...[400, 600, 700, 800].map((p) => `vendor/fontes/overpass-latin-${p}-normal.woff2`)];
