@@ -21,6 +21,8 @@ let R, cofre, sync, S = new Estado(localStorage);
 let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, seguir = true;
 let pos = null, bruto = null, erroGPS = '', rumo = null, simula = null, statusSync = '', baixando = null, tela = null;
 let traj = null;
+let procuraVersao = null;
+const VERSAO = 5; // igual ao sw.js
 const pares = {};
 const filtro = new FiltroGPS();
 let chegada = new DetectorChegada();
@@ -216,6 +218,7 @@ function telaViagem() {
     <section class="sec"><h2>Tamanho da letra</h2><div class="dupla" style="--n:3">${[[0, 'Do iPhone'], [1.15, 'Grande'], [1.3, 'Maior']].map(([v, t]) => `<button data-a="letra" data-k="${v}" aria-pressed="${(eu.letra || 0) === v}">${t}</button>`).join('')}</div></section>
     <section class="sec"><h2>Emergência nos EUA</h2><a class="bt c" href="tel:911">Ligar para 911</a><p class="nota">Polícia, bombeiros e ambulância. Só para emergência de verdade.</p></section>
     <section class="sec"><h2>De onde vêm as rotas</h2><p class="nota">Ruas: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM da FOSSGIS</a>, dados do <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">corrigir o mapa</a>). Metrô e ônibus: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>. Ao pedir uma rota, o ponto de saída e o destino vão para esses serviços. <a href="https://github.com/rlemonica-code/rota27" target="_blank" rel="noopener">Código e contato</a>.</p></section>
+    <section class="sec"><h2>Versão ${VERSAO}</h2><button class="bt c" style="width:100%" data-a="versao">Procurar atualização</button></section>
     <section class="sec"><button class="item" data-a="sair"><span>Sair deste iPhone</span></button></section>` };
   const falta = R.reservas.filter((r) => !S.le(`res:${r.id}`)).length;
   pinta($('viagem'), `<div class="miolo" style="padding-top:calc(var(--topo) + 20px)"><h1 class="grande">${f > 0 ? `Faltam ${f} dias` : 'Boa viagem'}</h1><p class="nota">${n} de ${todas.size} paradas carimbadas</p>
@@ -450,6 +453,8 @@ const acoes = {
   baixa: async (b) => { const c = b.dataset.k; baixando = { c, p: 0 };
     try { await baixaMapa([...R.dias.filter((d) => d.cidade === c).flatMap((d) => paradas(d)), hotel(c)].filter(Boolean), (p) => { baixando.p = p; if (aba === 'viagem') telaViagem(); }); eu[`mapa_${c}`] = true; salvaEu(); avisa('Mapa salvo no iPhone'); }
     catch { avisa('O download parou no meio. Toque de novo para continuar.'); } baixando = null; },
+  versao: async () => { if (!procuraVersao) return avisa('Abra o app com internet para atualizar.');
+    try { const reg = await procuraVersao(); avisa(reg?.installing || reg?.waiting ? 'Baixando a versão nova. O app recarrega sozinho.' : `Você já está na versão ${VERSAO}`); } catch { avisa('Sem internet para procurar a versão nova.'); } },
   simula: () => comecaSimulacao(dia()), parar: () => paraSimulacao(),
   sair: async () => { if (!confirm('Sair apaga deste iPhone o código, os carimbos e as posições. Continuar?')) return; await sync?.posicao(null); sync?.desliga(); localStorage.clear(); location.reload(); }
 };
@@ -594,7 +599,18 @@ function comeca() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) { sync?.desliga(); return; } ligaGPS(); telaAcesa(); if (traj?.guia) { telaRota = null; acesaNaRota(true); } sync?.liga(); render(); });
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Atualização: procura versão nova ao abrir e ao voltar para o app, e recarrega assim que ela termina de baixar.
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, tinha = !!sw.controller; let nova = false;
+  const ocupado = () => traj || simula || baixando || paradaAberta || $('folha').open || !$('entrada').hidden;
+  const troca = () => { if (nova && !ocupado()) location.reload(); };
+  sw.addEventListener('controllerchange', () => { if (!tinha) return; nova = true; if (ocupado()) avisa('Versão nova pronta. Entra quando você voltar ao mapa.'); troca(); });
+  setInterval(troca, 3000);
+  sw.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    procuraVersao = () => reg.update();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 if (eu.bits) {
   cofre = await cofreDeBits(deB64(eu.bits));
   try { R = await cofre.abre((await (await fetch('roteiro.enc')).text()).trim(), 'roteiro'); comeca(); }
