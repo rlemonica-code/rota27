@@ -16,7 +16,7 @@ const eu = JSON.parse(localStorage.getItem('eu') || '{}');
 const salvaEu = () => localStorage.setItem('eu', JSON.stringify(eu));
 
 let R, cofre, sync, S = new Estado(localStorage);
-let aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, seguir = true;
+let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, seguir = true;
 let pos = null, bruto = null, erroGPS = '', rumo = null, simula = null, statusSync = '', baixando = null, tela = null;
 const pares = {};
 const filtro = new FiltroGPS();
@@ -44,9 +44,11 @@ const feito = (id) => S.le(`ck:${id}`);
 const passou = (p, folga = 0) => p.limite != null && dia().data === hoje() && minutosAgora() > p.limite + folga;
 // Próxima = depois da última visitada, pulando o que já terminou. Quem pulou uma parada não fica preso nela.
 function proxima() {
-  const ps = paradas(), livres = ps.slice(ps.findLastIndex((p) => feito(p.id)) + 1);
+  const ps = paradas(), livres = ps.slice(ps.findLastIndex((p) => feito(p.id)) + 1).filter((p) => !pulou(p.id));
   return livres.find((p) => !passou(p)) || livres[0];
 }
+const pulou = (id) => !feito(id) && !!S.le(`pl:${id}`);
+const estadoDe = (p, prox) => (feito(p.id) ? ['feito', 'Visitado'] : pulou(p.id) ? ['pulou', 'Pulada'] : p.id === prox?.id ? ['prox', 'Próxima'] : ['', '']);
 const hotel = (c) => S.le(`hotel:${c}`) || R.hoteis[c];
 const horario = (p) => (p.horario ? hora(p.horario) + (p.fim ? ` até ${hora(p.fim)}` : '') : '');
 const longe = () => !pos || distancia(pos, paradas()[0]) > 150000;
@@ -82,14 +84,14 @@ function desenhaMapa() {
   document.documentElement.style.setProperty('--painel', `${$('painel').offsetHeight}px`);
   if (!mapa) return;
   const d = dia(), ps = paradas(), prox = proxima(), h = hotel(d.cidade), carro = S.le('carro'), enc = S.le('encontro');
-  const nova = JSON.stringify([d.id, ritmo(), ps.map((p) => !!feito(p.id)), prox?.id, h, carro, enc]);
+  const nova = JSON.stringify([d.id, ritmo(), ps.map((p) => estadoDe(p, prox)[0]), prox?.id, h, carro, enc]);
   if (nova !== assinatura) {
     const mudouDia = assinatura.slice(0, 12) !== nova.slice(0, 12);
     assinatura = nova;
     pinos.forEach((p) => p.remove()); pinos = [];
     for (const p of ps) {
       const e = document.createElement('button');
-      e.className = `num pino ${feito(p.id) ? 'feito' : p.id === prox?.id ? 'prox' : ''}`;
+      e.className = `num pino ${estadoDe(p, prox)[0]}`;
       e.textContent = p.n; e.setAttribute('aria-label', p.nome); e.dataset.a = 'abre'; e.dataset.id = p.id;
       pinos.push(poe(e, p));
     }
@@ -121,40 +123,56 @@ function alvoAtual() {
   return alvo || proxima();
 }
 
+const ICONE = {
+  hotel: '<path d="M3 19V6M3 15h18v4M21 15v-2a4 4 0 0 0-4-4h-7v6"/><circle cx="6.5" cy="11" r="1.6"/>',
+  carro: '<path d="M4 16v-4l2-5h12l2 5v4zM4 12h16M6 16v2.5M18 16v2.5"/>',
+  encontro: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>',
+  tudo: '<circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="6" r="2.2"/><path d="M7 17c6-1 1-8 9.8-10.3"/>'
+};
+const atalho = (a, k, t) => `<button data-a="${a}" data-k="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>${t}</button>`;
+const NOMES = { google: 'Google Maps', apple: 'Mapas da Apple', waze: 'Waze' }, JEITOS = { pe: 'a pé', trem: 'de transporte', carro: 'de carro' };
+const prefere = () => eu.nav?.[dia().modo];
+
 function telaMapa() {
   const d = dia(), a = alvoAtual(), prox = !alvo && a;
   const dist = a && pos && !longe() ? distancia(pos, a) : null;
-  let sub = 'Todas as paradas carimbadas';
-  if (a) sub = dist == null ? (faltam() > 0 && !simula ? `Faltam ${faltam()} dias para a viagem` : pos ? 'Você está em outra cidade' : 'Esperando o GPS')
+  let info = 'Todas as paradas feitas';
+  if (a) info = dist == null ? (faltam() > 0 && !simula ? `Faltam ${faltam()} dias para a viagem` : pos ? 'Você está em outra cidade' : eu.gps ? 'Procurando o GPS' : 'GPS desligado')
     : dist < (a.r || 60) ? 'Você está aqui' : textoDistancia(dist) + (d.modo === 'pe' && dist < 6000 ? `, uns ${minutosAPe(dist)} min a pé` : ' em linha reta');
   const giro = dist == null ? 0 : direcao(pos, a) - (rumo ?? 0);
-  pinta($('placa'), `<div class="guia">${simula ? `<span>Simulação do dia ${d.n}</span><button data-a="parar"><u>Parar</u></button>` : `Dia ${d.n}, ${semana(d.data)} ${dataCurta(d.data)}`}</div>
+  const miolo = `<h1>${esc(a ? a.nome : 'Dia completo')}</h1><p>${esc(info)}</p>`;
+  pinta($('placa'), `<div class="guia">${simula ? `<span>Simulação do dia ${d.n}</span><button data-a="parar" style="min-height:30px;padding:0 6px"><u>Parar</u></button>` : `Dia ${d.n}, ${semana(d.data)} ${dataCurta(d.data)}${navigator.onLine ? '' : '. Sem internet'}`}</div>
     <div class="chapa"><div>${dist == null ? '' : `<svg width="42" height="50" viewBox="0 0 46 54" aria-hidden="true" style="transform:rotate(${Math.round(giro)}deg)"><path d="M23 52V10M6 26L23 7l17 19" fill="none" stroke="#fff" stroke-width="8"/></svg>`}
-    <div><h1>${esc(a ? a.nome : 'Dia completo')}</h1><p>${esc(sub)}</p></div>${alvo ? '<button class="fecha" data-a="largaAlvo" aria-label="Voltar ao roteiro">×</button>' : ''}</div></div>`);
+    ${prox ? `<button class="vai" data-a="abre" data-id="${prox.id}" aria-label="Ver detalhes: ${esc(prox.nome)}, ${esc(info)}">${miolo}</button>` : `<div style="flex:1">${miolo}</div>`}${alvo ? '<button class="fecha" data-a="largaAlvo" aria-label="Voltar ao roteiro">×</button>' : ''}</div></div>`);
 
   const atraso = prox && d.data === hoje() && prox.inicio != null ? minutosAgora() - prox.inicio : null;
-  const estado = atraso == null ? '' : atraso > 15 ? `<span class="mal">Atraso de ${atraso} min</span>` : '<span class="ok">No horário</span>';
-  const gps = erroGPS || (bruto && bruto.acc > 150 ? 'GPS fraco aqui. Marque a chegada na mão.' : '');
-  const fichas = [
-    ...Object.entries(simula ? {} : pares).filter(([, p]) => Date.now() - p.t < 432e5).map(([id, p]) => `<button class="ficha" data-a="par" data-id="${esc(id)}"><i></i>${esc(p.nome)}${pos ? `, ${textoDistancia(distancia(pos, p))}` : ''}, ${haQuanto(p.t)}</button>`),
-    S.le('encontro') && '<button class="ficha" data-a="alvo" data-k="encontro">Encontro</button>',
-    hotel(d.cidade) ? `<button class="ficha" data-a="alvo" data-k="hotel">Hotel</button>` : pos && !longe() && '<button class="ficha" data-a="hotelAqui">Salvar hotel aqui</button>',
-    d.modo === 'carro' && (S.le('carro') ? '<button class="ficha" data-a="alvo" data-k="carro">Meu carro</button>' : pos && '<button class="ficha" data-a="estaciona">Salvar onde estacionei</button>'),
-    BANCO && pos && '<button class="ficha" data-a="encontro">Me encontra aqui</button>'
+  const estado = atraso == null ? '' : atraso > 15 ? `<span class="mal">Atraso de ${duracao(atraso)}</span>` : '<span class="ok">No horário</span>';
+  const gps = erroGPS || (bruto && bruto.acc > 150 ? 'GPS fraco aqui. Toque em Cheguei quando chegar.' : '');
+  const pedido = !eu.gps && !simula ? '<div class="gps"><span>Ligue o GPS para ver onde você está e marcar as chegadas sozinho.</span><button class="bt v" data-a="ligarGPS">Ligar GPS</button></div>' : '';
+  const nav = prefere(), leva = nav && a
+    ? `<a class="bt p" href="${esc(linkRota(a, nav.app, nav.jeito))}" target="_blank" rel="noopener">Me leva</a>` : '<button class="bt p" data-a="leva">Me leva</button>';
+  const troca = nav && a ? `<button class="rota" data-a="leva">${NOMES[nav.app]}, ${JEITOS[nav.jeito]}. <u>Mudar</u></button>` : '';
+  const atalhos = [
+    ...Object.entries(simula ? {} : pares).filter(([, p]) => Date.now() - p.t < 432e5).map(([id, p]) => `<button data-a="par" data-id="${esc(id)}"><span class="ini" aria-hidden="true">${esc(p.nome[0] || '?')}</span>${esc(p.nome)}${pos ? ` ${textoDistancia(distancia(pos, p))}` : ''}</button>`),
+    atalho('hotel', 'hotel', hotel(d.cidade) ? 'Hotel' : 'Salvar hotel'),
+    d.modo === 'carro' && atalho('carro', 'carro', S.le('carro') ? 'Meu carro' : 'Salvar vaga'),
+    BANCO && atalho('encontro', 'encontro', 'Encontro'),
+    atalho('tudo', 'tudo', 'Ver o dia')
   ].filter(Boolean).join('');
   const corpo = prox
-    ? `<div class="entre"><strong>${esc(horario(prox) || prox.como)}</strong>${estado}</div><p>${esc(gps || prox.dica || (prox.horario ? prox.como : ''))}</p><div class="linha"><button class="bt p" data-a="leva">Me leva</button><button class="bt c" data-a="cheguei" data-id="${prox.id}">Cheguei</button></div>`
-    : a ? `<div class="entre"><strong>${esc(a.extra || 'Destino escolhido')}</strong></div><p>${esc(gps || a.dest || 'Ponto marcado no mapa')}</p><div class="linha"><button class="bt p" data-a="leva">Me leva</button>${alvo.k === 'carro' || alvo.k === 'encontro' ? `<button class="bt c" data-a="apaga" data-k="${alvo.k}">Apagar</button>` : ''}</div>`
+    ? `<div class="entre"><strong>${esc(horario(prox) || prox.como)}</strong>${estado}</div><p>${esc(gps || (prox.horario ? prox.como : ''))}</p><div class="linha">${leva}<button class="bt c" data-a="cheguei" data-id="${prox.id}">Cheguei</button></div>${troca}`
+    : a ? `<div class="entre"><strong>${esc(a.extra || 'Destino escolhido')}</strong></div><p>${esc(gps || a.dest || 'Ponto marcado no mapa')}</p><div class="linha">${leva}${alvo.k === 'carro' || alvo.k === 'encontro' ? `<button class="bt c" data-a="apaga" data-k="${alvo.k}">Apagar</button>` : ''}</div>${troca}`
       : `<p>${esc(gps || 'Bom descanso. O próximo dia já está no roteiro.')}</p><div class="linha"><button class="bt p" data-a="proximoDia">Ver o próximo dia</button></div>`;
-  pinta($('painel'), corpo + (fichas && `<div class="fichas">${fichas}</div>`));
+  pinta($('painel'), `${pedido}${corpo}<div class="atalhos">${atalhos}</div>`);
 }
+const duracao = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`);
 
 function telaDia() {
   const d = dia(), i = R.dias.indexOf(d), prox = proxima();
   const seta = (r) => `<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" stroke-width="3.4" transform="rotate(${r} 12 12)"/></svg>`;
-  pinta($('dia'), `<div class="topo"><div class="miolo"><div class="passa"><button data-a="passa" data-n="-1" aria-label="Dia anterior" ${i ? '' : 'disabled'}>${seta(0)}</button><span>${d.cidade === 'nyc' ? 'Nova York' : 'Orlando'}, ${semana(d.data)} ${dataCurta(d.data)}</span><button data-a="passa" data-n="1" aria-label="Próximo dia" ${i < R.dias.length - 1 ? '' : 'disabled'}>${seta(180)}</button></div>
+  pinta($('dia'), `<div class="topo"><div class="miolo"><div class="passa"><button data-a="passa" data-n="-1" aria-label="Dia anterior" ${i ? '' : 'disabled'}>${seta(0)}</button><span style="text-align:center">${d.cidade === 'nyc' ? 'Nova York' : 'Orlando'}, ${semana(d.data)} ${dataCurta(d.data)}</span><button data-a="passa" data-n="1" aria-label="Próximo dia" ${i < R.dias.length - 1 ? '' : 'disabled'}>${seta(180)}</button></div>
     <h1>Dia ${d.n}: ${esc(d.titulo)}</h1>${d.tranquilo ? `<div class="dupla">${[['completo', 'Ritmo completo'], ['tranquilo', 'Ritmo tranquilo']].map(([k, t]) => `<button data-a="ritmo" data-k="${k}" aria-pressed="${ritmo() === k}">${t}</button>`).join('')}</div>` : ''}</div></div>
-    <div class="miolo"><ol class="lista">${paradas(d).map((p) => `<li><button data-a="abre" data-id="${p.id}"><span class="num ${feito(p.id) ? 'feito' : p.id === prox?.id ? 'prox' : ''}">${p.n}</span><span class="t"><span class="entre"><span>${esc(horario(p) || 'Sem hora marcada')}</span><span class="ok">${feito(p.id) ? 'Visitado' : p.id === prox?.id ? 'Próxima' : ''}</span></span><strong>${esc(p.nome)}</strong><small>${esc(p.como)}</small></span></button></li>`).join('')}</ol>
+    <div class="miolo">${!simula && d !== diaDeHoje() && faltam() <= 0 ? '<button class="bt v" style="width:100%;margin-bottom:18px" data-a="voltaHoje">Voltar para hoje</button>' : ''}<ol class="lista">${paradas(d).map((p) => { const [c, t] = estadoDe(p, prox), nota = S.le(`nt:${p.id}`); return `<li><button data-a="abre" data-id="${p.id}" class="${c === 'pulou' ? 'pulada' : ''}"><span class="num ${c}">${p.n}</span><span class="t"><span class="entre"><span>${esc(horario(p) || 'Sem hora marcada')}</span><span class="${c === 'pulou' ? '' : 'ok'}">${t}</span></span><strong>${esc(p.nome)}</strong><small>${esc(p.como)}</small>${nota ? `<small class="recado"><b>Anotação:</b> ${esc(nota.txt)}</small>` : ''}</span></button></li>`; }).join('')}</ol>
     <button class="bt c" style="width:100%" data-a="simula">Simular este dia</button><p class="nota">Um GPS de mentira anda pelas paradas. Nada fica salvo.</p></div>`);
 }
 
@@ -167,15 +185,19 @@ function telaViagem() {
   const agora = iso(new Date());
   const res = R.reservas.map((r) => { const ok = !!S.le(`res:${r.id}`);
     const nota = ok ? 'Feito' : !r.de ? '' : agora > r.ate ? 'Prazo ideal passou' : agora >= r.de ? `Comprar até ${dataCurta(r.ate)}` : `Comprar de ${dataCurta(r.de)} a ${dataCurta(r.ate)}`;
-    return `<div class="item"><button class="linha" style="align-items:center;flex:1;text-align:left;min-height:44px;font-weight:600" data-a="marca" data-k="res:${r.id}" aria-pressed="${ok}"><span class="quadro">${MARCA}</span><span>${esc(r.nome)}<small style="display:block">${nota}</small></span></button>${r.site ? `<a href="${esc(r.site)}" target="_blank" rel="noopener" style="padding:12px 0">Site</a>` : ''}</div>`; }).join('');
+    return `<div class="item"><button class="linha" style="align-items:center;flex:1;text-align:left;min-height:44px;font-weight:600" data-a="marca" data-k="res:${r.id}" aria-pressed="${ok}"><span class="quadro">${MARCA}</span><span>${esc(r.nome)}<small style="display:block">${nota}</small></span></button>${r.site ? `<a href="${esc(r.site)}" target="_blank" rel="noopener" style="padding:12px 0 12px 14px;min-width:46px">Site</a>` : ''}</div>`; }).join('');
   const liga = (k, t, on, nota) => `<button class="item" data-a="liga" data-k="${k}" aria-pressed="${!!on}"><span class="quadro" style="flex:none">${MARCA}</span><span>${t}<small style="display:block">${nota}</small></span></button>`;
   const mapaBt = (c, nome) => `<button class="bt c" data-a="baixa" data-k="${c}" ${baixando ? 'disabled' : ''}>${baixando?.c === c ? `${Math.round(baixando.p * 100)}%` : eu[`mapa_${c}`] ? `${nome} salvo` : `Baixar ${nome}`}</button>`;
-  pinta($('viagem'), `<div class="miolo" style="padding-top:calc(var(--topo) + 20px)"><h1 class="grande">${f > 0 ? `Faltam ${f} dias` : 'Boa viagem'}</h1><p class="nota">${n} de ${todas.size} paradas carimbadas</p>
-    ${cidade('nyc', 'Nova York', '')}${cidade('orl', 'Orlando', 'am')}
-    <section class="sec"><h2>Reservas</h2>${res}</section>
-    <section class="sec"><h2>Nós dois</h2>${BANCO ? `<p class="nota" style="margin:0 0 6px">Sincronização: ${esc(statusSync || 'desligada')}</p>${liga('compartilha', 'Mostrar minha posição', eu.compartilha, 'Só enquanto o app está aberto na tela')}` : '<p>A sincronização ainda não foi ligada. Por enquanto, tudo fica só neste iPhone.</p>'}</section>
+  const partes = { dias: () => cidade('nyc', 'Nova York', '') + cidade('orl', 'Orlando', 'am'), reservas: () => `<div style="margin-top:14px">${res}</div>`, ajustes: () => `<section class="sec"><h2>Nós dois</h2>${BANCO ? `<p class="nota" style="margin:0 0 6px">Sincronização: ${esc(statusSync || 'desligada')}</p>${liga('compartilha', 'Mostrar minha posição', eu.compartilha, 'Só enquanto o app está aberto na tela')}` : '<p>A sincronização ainda não foi ligada. Por enquanto, tudo fica só neste iPhone.</p>'}</section>
     <section class="sec"><h2>Mapa sem internet</h2><div class="linha">${mapaBt('nyc', 'Nova York')}${mapaBt('orl', 'Orlando')}</div><p class="nota">Baixe no Wi-Fi, até 50 MB por cidade.</p></section>
-    <section class="sec"><h2>Ajustes</h2>${liga('acesa', 'Manter a tela acesa', eu.acesa, 'Gasta mais bateria')}<button class="item" data-a="sair"><span>Sair deste iPhone</span></button></section></div>`);
+    <section class="sec"><h2>Ajustes</h2>${liga('acesa', 'Manter a tela acesa', eu.acesa, 'Gasta mais bateria')}</section>
+    <section class="sec"><h2>Tamanho da letra</h2><div class="dupla" style="--n:3">${[[0, 'Do iPhone'], [1.15, 'Grande'], [1.3, 'Maior']].map(([v, t]) => `<button data-a="letra" data-k="${v}" aria-pressed="${(eu.letra || 0) === v}">${t}</button>`).join('')}</div></section>
+    <section class="sec"><h2>Emergência nos EUA</h2><a class="bt c" href="tel:911">Ligar para 911</a><p class="nota">Polícia, bombeiros e ambulância. Só para emergência de verdade.</p></section>
+    <section class="sec"><button class="item" data-a="sair"><span>Sair deste iPhone</span></button></section>` };
+  const falta = R.reservas.filter((r) => !S.le(`res:${r.id}`)).length;
+  pinta($('viagem'), `<div class="miolo" style="padding-top:calc(var(--topo) + 20px)"><h1 class="grande">${f > 0 ? `Faltam ${f} dias` : 'Boa viagem'}</h1><p class="nota">${n} de ${todas.size} paradas carimbadas</p>
+    <div class="dupla seg" style="--n:3">${[['dias', 'Dias'], ['reservas', falta ? `Reservas (${falta})` : 'Reservas'], ['ajustes', 'Ajustes']].map(([k, t]) => `<button data-a="sub" data-k="${k}" aria-pressed="${sub === k}">${t}</button>`).join('')}</div>
+    ${partes[sub]()}</div>`);
 }
 
 function telaParada() {
@@ -184,12 +206,14 @@ function telaParada() {
   if (!paradaAberta) return;
   const d = R.dias.find((x) => paradas(x).some((p) => p.id === paradaAberta.id)) || dia();
   const p = paradas(d).find((x) => x.id === paradaAberta.id), ok = feito(p.id);
-  pinta(caixa, `<div class="miolo"><div><strong style="font-weight:600;font-size:17px">${paradaAberta.chegou ? 'Você chegou. ' : ''}Dia ${d.n}, parada ${p.n}</strong><h1>${esc(p.nome)}</h1><p style="margin-top:6px">${esc([horario(p), p.como].filter(Boolean).join('. '))}</p></div>
+  pinta(caixa, `<div class="miolo"><div><strong style="font-weight:600;font-size:1.062rem">${paradaAberta.chegou ? 'Você chegou. ' : ''}Dia ${d.n}, parada ${p.n}</strong><h1>${esc(p.nome)}</h1><p style="margin-top:6px">${esc([horario(p), p.como].filter(Boolean).join('. '))}</p></div>
     ${p.dica ? `<div class="papel">${p.titulo ? `<h2>${esc(p.titulo)}</h2>` : ''}<p>${esc(p.dica)}</p>${p.site ? `<a href="${esc(p.site)}" target="_blank" rel="noopener" style="display:inline-block;padding:10px 0 0;font-weight:700">Abrir site oficial</a>` : ''}</div>` : p.site ? `<div class="papel"><a href="${esc(p.site)}" target="_blank" rel="noopener" style="font-weight:700">Abrir site oficial</a></div>` : ''}
     ${p.frase ? `<div class="frase"><span style="font-weight:600">Mostre ou toque para ouvir</span><p lang="en">${esc(p.frase[0])}</p><div><span>${esc(p.frase[1])}</span><button class="ouvir" data-a="ouvir" data-t="${esc(p.frase[0])}" aria-label="Ouvir a frase em inglês"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button></div></div>` : ''}
-    ${p.missoes ? `<div><h2 style="font-size:20px">Missões daqui</h2>${p.missoes.map((m, i) => `<button class="missao" data-a="marca" data-k="ms:${p.id}:${i}" aria-pressed="${!!S.le(`ms:${p.id}:${i}`)}"><span class="quadro">${MARCA}</span>${esc(m)}</button>`).join('')}</div>` : ''}
+    ${p.missoes ? `<div><h2 style="font-size:1.25rem">Missões daqui</h2>${p.missoes.map((m, i) => `<button class="missao" data-a="marca" data-k="ms:${p.id}:${i}" aria-pressed="${!!S.le(`ms:${p.id}:${i}`)}"><span class="quadro">${MARCA}</span>${esc(m)}</button>`).join('')}</div>` : ''}
+    <div><h2 style="font-size:1.25rem">Anotação de vocês</h2>${S.le(`nt:${p.id}`) ? `<p class="recado" style="margin:4px 0">${esc(S.le(`nt:${p.id}`).txt)}</p>` : ''}<button data-a="nota" data-id="${p.id}" style="min-height:44px;text-decoration:underline">${S.le(`nt:${p.id}`) ? 'Mudar anotação' : 'Anotar reserva ou lembrete'}</button></div>
     <div class="fim">${ok ? `<p style="font-weight:600">Carimbado por ${esc(ok.por)} às ${esc(ok.h)}</p><button class="bt v" data-a="fechaParada">${paradaAberta.chegou && proxima() ? 'Ir para a próxima' : 'Fechar'}</button><button class="bt c" data-a="descarimba" data-id="${p.id}">Desfazer carimbo</button>`
-      : `<button class="bt v" data-a="cheguei" data-id="${p.id}">Carimbar parada</button><button class="bt c" data-a="fechaParada">Voltar</button>`}</div></div>`);
+      : `<button class="bt v" data-a="cheguei" data-id="${p.id}">Carimbar parada</button><div class="linha"><button class="bt c" data-a="pula" data-id="${p.id}">${pulou(p.id) ? 'Não pular mais' : 'Pular'}</button><button class="bt c" data-a="fechaParada">Voltar</button></div>`}</div></div>`);
+  if (caixa._foco !== paradaAberta) { caixa._foco = paradaAberta; caixa.scrollTop = 0; const h = caixa.querySelector('h1'); h.tabIndex = -1; h.style.outline = 'none'; h.focus({ preventScroll: true }); }
 }
 
 function render() {
@@ -200,22 +224,24 @@ function render() {
 }
 
 let relogioAviso;
-function avisa(t) { const a = $('aviso'); a.textContent = t; a.classList.add('on'); clearTimeout(relogioAviso); relogioAviso = setTimeout(() => a.classList.remove('on'), 4500); }
+function avisa(t) { const a = $('aviso'); a.textContent = t; a.classList.add('on'); clearTimeout(relogioAviso); relogioAviso = setTimeout(() => a.classList.remove('on'), 3200); }
 
 // ---------- levar até lá ----------
 let jeito = null;
+function linkRota(a, app, j) {
+  const ll = `${a.lat},${a.lon}`, para = encodeURIComponent(a.dest || ll);
+  if (app === 'waze') return `https://waze.com/ul?ll=${a.nav ? a.nav.join(',') : ll}&navigate=yes`;
+  if (app === 'apple') return `https://maps.apple.com/?daddr=${para}&dirflg=${{ pe: 'w', trem: 'r', carro: 'd' }[j]}`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${para}&travelmode=${{ pe: 'walking', trem: 'transit', carro: 'driving' }[j]}`;
+}
+function folha(html) { $('folha').innerHTML = html; if (!$('folha').open) $('folha').showModal(); }
 function folhaLeva() {
   const a = alvoAtual(); if (!a) return;
-  jeito ||= dia().modo;
-  const ll = `${a.lat},${a.lon}`, para = encodeURIComponent(a.aprox || a.dest ? a.dest : ll);
-  const g = { pe: 'walking', trem: 'transit', carro: 'driving' }[jeito], ap = { pe: 'w', trem: 'r', carro: 'd' }[jeito];
-  const w = a.nav ? a.nav.join(',') : ll;
-  $('folha').innerHTML = `<h2>Ir para ${esc(a.nome)}</h2><div class="dupla" style="--n:3">${[['pe', 'A pé'], ['trem', 'Transporte'], ['carro', 'Carro']].map(([k, t]) => `<button data-a="jeito" data-k="${k}" aria-pressed="${jeito === k}">${t}</button>`).join('')}</div>
-    <div class="pilha"><a class="bt p" href="https://www.google.com/maps/dir/?api=1&destination=${para}&travelmode=${g}" target="_blank" rel="noopener">Google Maps</a>
-    <a class="bt c" href="https://maps.apple.com/?daddr=${para}&dirflg=${ap}" target="_blank" rel="noopener">Mapas da Apple</a>
-    ${jeito === 'carro' ? `<a class="bt c" href="https://waze.com/ul?ll=${w}&navigate=yes" target="_blank" rel="noopener">Waze</a>` : ''}
-    <button class="bt" data-a="fechaFolha">Cancelar</button></div>`;
-  if (!$('folha').open) $('folha').showModal();
+  jeito ||= prefere()?.jeito || dia().modo;
+  const op = (app, c) => `<a class="bt ${c}" data-a="usaNav" data-k="${app}" href="${esc(linkRota(a, app, jeito))}" target="_blank" rel="noopener">${NOMES[app]}</a>`;
+  folha(`<h2>Ir para ${esc(a.nome)}</h2><div class="dupla" style="--n:3">${[['pe', 'A pé'], ['trem', 'Transporte'], ['carro', 'Carro']].map(([k, t]) => `<button data-a="jeito" data-k="${k}" aria-pressed="${jeito === k}">${t}</button>`).join('')}</div>
+    <div class="pilha">${op('google', 'p')}${op('apple', 'c')}${jeito === 'carro' ? op('waze', 'c') : ''}
+    ${a.dest ? '<button class="bt c" data-a="taxista">Mostrar endereço ao taxista</button>' : ''}<button class="bt" data-a="fechaFolha">Cancelar</button></div><p class="nota">O app escolhido fica guardado: na próxima vez, Me leva abre direto.</p>`);
 }
 
 // ---------- ações ----------
@@ -235,14 +261,28 @@ const acoes = {
   vaiDia: (b) => { if (simula) paraSimulacao(); diaId = b.dataset.id; alvo = null; aba = 'dia'; $('dia').scrollTop = 0; },
   proximoDia: () => { const p = R.dias[R.dias.indexOf(dia()) + 1]; if (simula) paraSimulacao(); if (p) diaId = p.id; aba = 'dia'; },
   par: (b) => { alvo = { par: b.dataset.id }; mostraAlvo(pares[b.dataset.id]); },
-  alvo: (b) => { const k = b.dataset.k, p = k === 'hotel' ? hotel(dia().cidade) : S.le(k);
-    alvo = { nome: { hotel: 'Hotel', carro: 'Meu carro', encontro: 'Encontro' }[k], ...p, k, extra: p.por ? `Marcado por ${p.por}` : '' }; mostraAlvo(p); },
+  hotel: () => { const p = hotel(dia().cidade); if (p) return miraEm('hotel', p, 'Hotel');
+    if (!pos || longe()) return avisa('Quando estiver no hotel, toque aqui para salvar o lugar.');
+    S.grava(`hotel:${dia().cidade}`, { ...aqui(), nome: 'Hotel' }); avisa('Hotel salvo neste ponto'); },
+  carro: () => { const p = S.le('carro'); if (p) return miraEm('carro', p, 'Meu carro');
+    if (!pos || longe()) return avisa('Quando estacionar, toque aqui para salvar a vaga.');
+    S.grava('carro', aqui()); avisa('Vaga salva'); },
+  encontro: () => { const p = S.le('encontro'); if (p) return miraEm('encontro', p, 'Encontro');
+    if (!pos) return avisa('Ligue o GPS para marcar um ponto de encontro.');
+    folha('<h2>Marcar encontro onde você está?</h2><p style="margin-bottom:16px">O ponto aparece no mapa de vocês dois.</p><div class="pilha"><button class="bt p" data-a="marcaEncontro">Marcar aqui</button><button class="bt" data-a="fechaFolha">Cancelar</button></div>'); },
+  marcaEncontro: () => { $('folha').close(); S.grava('encontro', aqui()); avisa(sync?.pronto ? 'Ponto de encontro enviado' : 'Sem conexão. O ponto vai assim que a internet voltar.'); },
+  tudo: () => { seguir = false; enquadra(); },
+  ligarGPS: () => { eu.gps = true; salvaEu(); seguir = true; pedeBussola(); ligaGPS(); },
+  voltaHoje: () => { diaId = null; alvo = null; }, sub: (b) => { sub = b.dataset.k; $('viagem').scrollTop = 0; },
+  letra: (b) => { eu.letra = +b.dataset.k; salvaEu(); aplicaLetra(); },
+  pula: (b) => { S.grava(`pl:${b.dataset.id}`, pulou(b.dataset.id) ? null : true); paradaAberta = null; },
+  nota: (b) => { const id = b.dataset.id; folha(`<h2>Anotação: ${esc(R.lugares[id].nome)}</h2><label for="txt" class="nota">Aparece para vocês dois. Não guarde senha de banco nem número de cartão.</label><textarea id="txt" maxlength="500">${esc(S.le(`nt:${id}`)?.txt)}</textarea><div class="pilha" style="margin-top:12px"><button class="bt p" data-a="salvaNota" data-id="${id}">Salvar anotação</button><button class="bt" data-a="fechaFolha">Cancelar</button></div>`); $('txt').focus(); },
+  salvaNota: (b) => { const txt = $('txt').value.trim(); S.grava(`nt:${b.dataset.id}`, txt ? { txt, por: eu.nome } : null); $('folha').close(); avisa(txt ? 'Anotação salva' : 'Anotação apagada'); },
+  usaNav: (b) => { eu.nav = { ...eu.nav, [dia().modo]: { app: b.dataset.k, jeito } }; salvaEu(); $('folha').close(); },
+  taxista: () => { const a = alvoAtual(), frase = `Please take me to ${a.dest}`; folha(`<p>Please take me to:</p><p class="taxi" lang="en">${esc(a.dest)}</p><div class="pilha"><button class="bt p" data-a="ouvir" data-t="${esc(frase)}">Ouvir em inglês</button><button class="bt c" data-a="fechaFolha">Fechar</button></div>`); },
   largaAlvo: () => { alvo = null; }, apaga: (b) => { S.grava(b.dataset.k, null); alvo = null; },
-  estaciona: () => { S.grava('carro', aqui()); avisa('Vaga salva'); },
-  hotelAqui: () => { S.grava(`hotel:${dia().cidade}`, { ...aqui(), nome: 'Hotel' }); avisa('Hotel salvo'); },
-  encontro: () => { S.grava('encontro', aqui()); avisa(sync?.pronto ? 'Ponto de encontro enviado' : 'Sem conexão. O ponto vai assim que a internet voltar.'); },
   leva: () => { jeito = null; folhaLeva(); }, jeito: (b) => { jeito = b.dataset.k; folhaLeva(); }, fechaFolha: () => $('folha').close(),
-  centrar: () => { seguir = true; pedeBussola(); if (!pos) { ligaGPS(); avisa(erroGPS || 'Procurando sua posição'); } if (longe()) enquadra(); },
+  centrar: () => { seguir = true; if (!eu.gps) { eu.gps = true; salvaEu(); } pedeBussola(); if (!pos) { ligaGPS(); avisa(erroGPS || 'Procurando sua posição'); } if (longe()) enquadra(); },
   ouvir: (b) => { const f = new SpeechSynthesisUtterance(b.dataset.t); f.lang = 'en-US'; f.rate = 0.85; speechSynthesis.cancel(); speechSynthesis.speak(f); },
   liga: (b) => { const k = b.dataset.k; eu[k] = !eu[k]; salvaEu(); if (k === 'compartilha') { ultimoEnvio = null; eu[k] ? mandaPosicao() : sync?.posicao(null); } if (k === 'acesa') telaAcesa(); },
   baixa: async (b) => { const c = b.dataset.k; baixando = { c, p: 0 };
@@ -252,11 +292,13 @@ const acoes = {
   sair: async () => { if (!confirm('Sair apaga deste iPhone o código, os carimbos e as posições. Continuar?')) return; await sync?.posicao(null); sync?.desliga(); localStorage.clear(); location.reload(); }
 };
 document.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const r = acoes[b.dataset.a]?.(b); render(); if (r) { await r; render(); } });
+function miraEm(k, p, nome) { alvo = { ...p, nome, k, extra: p.por ? `Marcado por ${p.por}` : '' }; mostraAlvo(p); }
 function mostraAlvo(p) { seguir = false; mapa?.easeTo({ center: [p.lon, p.lat], zoom: 15, duration: 600 }); }
 
 // ---------- GPS ----------
 let vigia = null, ultimoEnvio = null;
 function ligaGPS() {
+  if (!eu.gps) return;
   if (!navigator.geolocation) { erroGPS = 'Este aparelho não tem GPS no navegador.'; return; }
   if (vigia != null) navigator.geolocation.clearWatch(vigia);
   vigia = navigator.geolocation.watchPosition(
@@ -274,7 +316,7 @@ let ultimoFix = 0;
 function veChegada(t) {
   const d = dia();
   if (d.data !== hoje() || paradaAberta) return;
-  const p = chegada.passo({ ...pos, t }, bruto.acc, paradas(d).filter((x) => !feito(x.id) && !passou(x, 60)), minutosAgora());
+  const p = chegada.passo({ ...pos, t }, bruto.acc, paradas(d).filter((x) => !feito(x.id) && !pulou(x.id) && !passou(x, 60)), minutosAgora());
   if (p) { carimba(p.id, true); navigator.vibrate?.(200); }
 }
 function mandaPosicao() {
@@ -348,6 +390,17 @@ function telaEntrada() {
   });
 }
 const b64Hex = (u) => [...u].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+function aplicaLetra() {
+  let v = eu.letra;
+  if (!v) { // segue o tamanho de texto do iPhone
+    const t = el('', ''); t.style.cssText = 'font:-apple-system-body;position:absolute;visibility:hidden'; document.body.append(t);
+    v = CSS.supports('font', '-apple-system-body') ? Math.min(1.35, Math.max(1, parseFloat(getComputedStyle(t).fontSize) / 17)) : 1; t.remove();
+  }
+  document.documentElement.style.setProperty('--letra', v);
+}
+aplicaLetra();
+addEventListener('online', render); addEventListener('offline', render);
 
 function comeca() {
   render(); criaMapa(); ligaGPS(); telaAcesa();
