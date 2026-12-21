@@ -22,7 +22,7 @@ let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, 
 let pos = null, bruto = null, erroGPS = '', rumo = null, simula = null, statusSync = '', baixando = null, tela = null;
 let traj = null;
 let procuraVersao = null;
-const VERSAO = 5; // igual ao sw.js
+const VERSAO = 6; // igual ao sw.js
 const pares = {};
 const filtro = new FiltroGPS();
 let chegada = new DetectorChegada();
@@ -62,8 +62,11 @@ const longe = () => !pos || distancia(pos, paradas()[0]) > 150000;
 let mapa, pinos = [], pinoEu, pinosGente = {}, assinatura = '';
 function criaMapa() {
   try {
-    mapa = new maplibre.Map({ container: 'mapa', style: 'mapa-estilo.json', center: [-73.99, 40.74], zoom: 12, attributionControl: { compact: true }, dragRotate: false });
+    mapa = new maplibre.Map({ container: 'mapa', style: 'mapa-estilo.json', center: [-73.99, 40.74], zoom: 12, attributionControl: false, dragRotate: false });
   } catch { mapa = null; $('mapa').textContent = ''; return; }
+  mapa.addControl(new maplibre.AttributionControl({ compact: true }), 'bottom-left');
+  // Créditos abertos por 5 s, como pede o OpenStreetMap; depois viram o botão (i) e liberam o mapa.
+  setTimeout(() => { const c = document.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); }, 5000);
   mapa.touchZoomRotate.disableRotation();
   mapa.on('dragstart', () => { seguir = false; desenhaMapa(); });
   mapa.on('load', () => {
@@ -89,7 +92,7 @@ function enquadra() {
   const b = new maplibre.LngLatBounds();
   for (const p of paradas()) b.extend([p.lon, p.lat]);
   const alt = $('painel').offsetHeight;
-  mapa.fitBounds(b, { padding: { top: $('placa').offsetHeight + 60, bottom: alt + 40, left: 50, right: 60 }, maxZoom: 15, duration: 600 });
+  mapa.fitBounds(b, { padding: { top: $('placa').getBoundingClientRect().bottom + 22, bottom: alt + 22, left: 50, right: 85 }, maxZoom: 15, duration: 600 });
 }
 
 function desenhaMapa() {
