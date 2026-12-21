@@ -1,0 +1,19 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "salas": {
+      "$sala": {
+        ".read": "$sala.length === 32",
+        "e": { "$id": {
+          ".write": "$sala.length === 32 && $id.length === 32",
+          ".validate": "newData.isString() && newData.val().length < 3000"
+        } },
+        "p": { "$id": {
+          ".write": "$sala.length === 32 && $id.length === 32",
+          ".validate": "newData.isString() && newData.val().length < 1000"
+        } }
+      }
+    }
+  }
+}
