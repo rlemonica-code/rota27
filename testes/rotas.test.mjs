@@ -27,7 +27,7 @@ test('respostas reais: ruas', async (c) => {
   }
 });
 test('respostas reais: metrô', async (c) => {
-  for (const n of ['motis.json', 'motis-orl.json']) {
+  for (const n of ['motis.json', 'motis-orl.json', 'edge.json', 'jam.json']) {
     const j = await le(n); if (!j) return c.skip('sem amostra');
     const rs = deMOTIS(j); for (const r of rs) console.log(Math.round(r.dur / 60), 'min', r.trechos.map((t) => (t.tipo === 'pe' ? 'a pé' : `${t.tipo} ${t.linha} (${t.paradas})`)).join(' > '));
     assert.ok(rs.length); assert.ok(rs[0].trechos.every((t) => t.dur > 0));

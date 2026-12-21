@@ -63,15 +63,20 @@ const TIPO = { SUBWAY: 'metro', TRAM: 'trem', RAIL: 'trem', REGIONAL_RAIL: 'trem
 const cor = (c, padrao) => (/^[0-9a-f]{6}$/i.test(c || '') ? `#${c}` : padrao);
 export const nomeTipo = { metro: 'metrô', trem: 'trem', balsa: 'balsa', onibus: 'ônibus' };
 
+// Nome que está na placa da estação, não o número interno do trem.
+const nomeLinha = (l) => (/Long Island Rail/.test(l.agencyName) ? 'LIRR' : l.agencyName === 'PATH' ? 'PATH' : l.routeShortName || l.displayName || l.routeLongName || '');
+const baldeia = (r) => r.trechos.filter((t) => t.tipo !== 'pe').length - 1;
+
 export function deMOTIS(j) {
   const vistos = new Set();
-  return j.itineraries.map((it) => {
+  // NY Waterway é ônibus só para quem comprou a balsa deles.
+  return j.itineraries.filter((it) => !it.legs.some((l) => /Waterway/.test(l.agencyName))).map((it) => {
     const trechos = it.legs.map((l) => {
       const base = { pontos: decodifica(l.legGeometry?.points || '', l.legGeometry?.precision ?? 6), dur: l.duration, sai: Date.parse(l.startTime), chega: Date.parse(l.endTime), de: l.from.name, para: l.to.name, destino: { lat: l.to.lat, lon: l.to.lon } };
       // Baldeação vem sem desenho: usa uma reta e não cobra que a pessoa ande em cima dela.
       if (base.pontos.length < 2) { base.pontos = [{ lat: l.from.lat, lon: l.from.lon }, base.destino]; base.reto = true; }
       if (l.mode === 'WALK') return { ...base, tipo: 'pe', dist: l.distance ?? null };
-      return { ...base, tipo: TIPO[l.mode] || 'onibus', linha: l.routeShortName || l.displayName || '', cor: cor(l.routeColor, '#1B2427'), tinta: cor(l.routeTextColor, '#FFFFFF'),
+      return { ...base, tipo: TIPO[l.mode] || 'onibus', linha: nomeLinha(l), cor: cor(l.routeColor, '#1B2427'), tinta: cor(l.routeTextColor, '#FFFFFF'),
         sentido: l.headsign || '', paradas: (l.intermediateStops?.length || 0) + 1, vivo: !!l.realTime };
     }).filter((t) => t.tipo !== 'pe' || t.dur > 0);
     return { modo: 'trem', dur: it.duration, sai: Date.parse(it.startTime), chega: Date.parse(it.endTime), trechos,
@@ -79,7 +84,8 @@ export function deMOTIS(j) {
   }).filter((r) => r.trechos.some((t) => t.tipo !== 'pe'))
     // Mesma sequência de linhas mais tarde não é outra opção.
     .filter((r) => { const k = r.trechos.map((t) => t.linha || '').join('>'); if (vistos.has(k)) return false; vistos.add(k); return true; })
-    .sort((a, b) => a.chega - b.chega).slice(0, 4);
+    // Cada baldeação pesa como 6 minutos: com mala e calor, trocar menos vale mais.
+    .sort((a, b) => a.chega + baldeia(a) * 36e4 - b.chega - baldeia(b) * 36e4).slice(0, 4);
 }
 // O Transitous não tem o AirTrain do JFK. Sem ele, não há saída do aeroporto: emenda até Jamaica e segue de lá.
 const JFK = { lat: 40.6447, lon: -73.7823 }, JAMAICA = { lat: 40.6993, lon: -73.8086 }, AIRTRAIN = 1080;

@@ -22,7 +22,7 @@ let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, 
 let pos = null, bruto = null, erroGPS = '', rumo = null, simula = null, statusSync = '', baixando = null, tela = null;
 let traj = null;
 let procuraVersao = null;
-const VERSAO = 7; // igual ao sw.js
+const VERSAO = 8; // igual ao sw.js
 const pares = {};
 const filtro = new FiltroGPS();
 let chegada = new DetectorChegada();
