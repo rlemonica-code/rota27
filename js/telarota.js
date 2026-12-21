@@ -1,6 +1,6 @@
 // Desenho das telas de rota: escolher como ir e ser guiado. Só devolve HTML.
 import { textoDistancia } from './geo.js';
-import { linkUber, nomeTipo } from './rotas.js';
+import { linkUber, appUber, nomeTipo } from './rotas.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const relogio = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
@@ -28,7 +28,7 @@ export function painelPlano(T) {
   const abas = `<div class="modos" role="group" aria-label="Como ir">${[['pe', 'A pé'], ['trem', 'Metrô'], ['carro', 'Carro'], ['uber', 'Uber']].map(([k, n]) => `<button data-a="modo" data-k="${k}" aria-pressed="${T.modo === k}">${ico(k)}<span>${k === 'trem' && T.cidade === 'orl' ? 'Ônibus' : n}</span><b>${t(k)}</b></button>`).join('')}</div>`;
   let c;
   if (T.modo === 'uber') {
-    c = `<p class="ende">${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}</p><div class="linha"><a class="bt p" href="${esc(linkUber(T.carroPara))}" target="_blank" rel="noopener">Abrir no Uber</a><button class="bt c" data-a="copia" data-t="${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}">Copiar endereço</button></div><p class="nota">O Uber abre com o destino pronto e mostra o preço antes de você confirmar.</p>${T.para.dest ? '<button class="rota" data-a="taxista"><u>Mostrar endereço ao taxista</u></button>' : ''}`;
+    c = `<p class="ende">${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}</p><div class="linha"><a class="bt p" href="${esc(appUber(T.carroPara))}" data-web="${esc(linkUber(T.carroPara))}">Abrir no Uber</a><button class="bt c" data-a="copia" data-t="${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}">Copiar endereço</button></div><p class="nota">O Uber abre com o destino pronto e mostra o preço antes de você confirmar.</p>${T.para.dest ? '<button class="rota" data-a="taxista"><u>Mostrar endereço ao taxista</u></button>' : ''}`;
   } else if (T.modo === 'pe' && T.longeAPe) c = `<p>São ${textoDistancia(T.reta)} em linha reta. Longe demais para ir a pé.</p>`;
   else if (T.erro[T.modo]) c = `<p>${ERRO[T.erro[T.modo]]}</p><div class="linha"><button class="bt c" data-a="refaz">Tentar de novo</button></div>`;
   else if (!T.op[T.modo]) c = '<p role="status">Calculando a rota...</p>';

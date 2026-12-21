@@ -1,5 +1,5 @@
 import * as maplibre from '../vendor/maplibre-gl.mjs';
-import { distancia, direcao, textoDistancia, minutosAPe, FiltroGPS, DetectorChegada } from './geo.js';
+import { distancia, direcao, textoDistancia, minutosAPe, FiltroGPS, DetectorChegada, linksRota, urlCaminho } from './geo.js';
 import { abreCofre, cofreDeBits, limpaCodigo, b64, deB64 } from './cripto.js';
 import { Estado, Sync } from './sync.js';
 import { baixaMapa } from './offline.js';
@@ -72,6 +72,9 @@ function criaMapa() {
     mapa.addLayer({ id: 'tj-borda', type: 'line', source: 'trajeto', filter: ['!', ['get', 'pe']], layout: L, paint: { 'line-color': '#fff', 'line-width': 11 } });
     mapa.addLayer({ id: 'tj-linha', type: 'line', source: 'trajeto', filter: ['!', ['get', 'pe']], layout: L, paint: { 'line-color': ['get', 'cor'], 'line-width': 7 } });
     mapa.addLayer({ id: 'tj-pe', type: 'line', source: 'trajeto', filter: ['get', 'pe'], layout: L, paint: { 'line-color': '#1667C9', 'line-width': 7, 'line-dasharray': [0.1, 1.6] } });
+    mapa.addSource('caminho', { type: 'geojson', data: linha([]) });
+    mapa.addLayer({ id: 'caminho-borda', type: 'line', source: 'caminho', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 10 } });
+    mapa.addLayer({ id: 'caminho', type: 'line', source: 'caminho', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1667C9', 'line-width': 6 } });
     assinatura = ''; assinaturaTraj = ''; desenhaMapa();
   });
 }
@@ -110,12 +113,20 @@ function desenhaMapa() {
     mapa.getSource('rota')?.setData(linha(ps.length > 1 ? ps.map((p) => [p.lon, p.lat]) : []));
     if (mudouDia && (longe() || !seguir)) enquadra();
   }
+  const c = caminhoAtual();
+  mapa.getSource('caminho')?.setData(linha(c ? c.coords : []));
   if (pos) {
     pinoEu ||= poe(el('gente', '<span class="cone" hidden></span>'), pos);
     pinoEu.setLngLat([pos.lon, pos.lat]);
     const cone = pinoEu.getElement().firstChild;
     cone.hidden = rumo == null; cone.style.transform = `rotate(${rumo || 0}deg)`;
-    if (seguir && !longe()) mapa.easeTo({ center: [pos.lon, pos.lat], zoom: traj?.guia ? { pe: 16.5, carro: 15.5 }[traj.rota.trechos[traj.trecho].tipo] || 13.5 : Math.max(mapa.getZoom(), d.modo === 'pe' ? 15 : 12), duration: 500, padding: { top: $('placa').offsetHeight + 20, bottom: $('painel').offsetHeight, left: 0, right: 0 } });
+    if (seguir && !longe()) {
+      // Com caminho, mostra você e o destino juntos, como os apps de mapa; sem caminho, segue você.
+      if (c && c.m > 150) {
+        const bx = new maplibre.LngLatBounds([pos.lon, pos.lat], [pos.lon, pos.lat]); c.coords.forEach((x) => bx.extend(x));
+        mapa.fitBounds(bx, { padding: { top: $('placa').offsetHeight + 50, bottom: $('painel').offsetHeight + 30, left: 40, right: 80 }, maxZoom: 17, duration: 500 });
+      } else mapa.easeTo({ center: [pos.lon, pos.lat], zoom: traj?.guia ? { pe: 16.5, carro: 15.5 }[traj.rota.trechos[traj.trecho].tipo] || 13.5 : Math.max(mapa.getZoom(), d.modo === 'pe' ? 15 : 12), duration: 500, padding: { top: $('placa').offsetHeight + 20, bottom: $('painel').offsetHeight, left: 0, right: 0 } });
+    }
   }
   for (const id of new Set([...Object.keys(pinosGente), ...Object.keys(pares)])) {
     const p = pares[id];
@@ -148,7 +159,10 @@ function telaMapa() {
   const dist = a && pos && !longe() ? distancia(pos, a) : null;
   let info = 'Todas as paradas feitas';
   if (a) info = dist == null ? (faltam() > 0 && !simula ? `Faltam ${faltam()} dias para a viagem` : pos ? 'Você está em outra cidade' : eu.gps ? 'Procurando o GPS' : 'GPS desligado')
-    : dist < (a.r || 60) ? 'Você está aqui' : textoDistancia(dist) + (d.modo === 'pe' && dist < 6000 ? `, uns ${minutosAPe(dist)} min a pé` : ' em linha reta');
+    : dist < (a.r || 60) ? 'Você está aqui'
+      : caminhoAtual() ? `${textoDistancia(caminhoAtual().m)}, uns ${duracao(Math.max(1, Math.round(caminhoAtual().s / 60)))} ${d.modo === 'carro' ? 'de carro' : 'a pé'}`
+      : textoDistancia(dist) + (d.modo === 'pe' && dist < 6000 ? `, uns ${minutosAPe(dist)} min a pé` : ' em linha reta');
+  if (dist != null && dist >= (a.r || 60)) buscaCaminho(a);
   const giro = dist == null ? 0 : direcao(pos, a) - (rumo ?? 0);
   const miolo = `<h1>${esc(a ? a.nome : 'Dia completo')}</h1><p>${esc(info)}</p>`;
   pinta($('placa'), `<div class="guia">${simula ? `<span>Simulação do dia ${d.n}</span><button data-a="parar" style="min-height:30px;padding:0 6px"><u>Parar</u></button>` : `Dia ${d.n}, ${semana(d.data)} ${dataCurta(d.data)}${navigator.onLine ? '' : '. Sem internet'}`}</div>
@@ -238,17 +252,37 @@ function avisa(t) { const a = $('aviso'); a.textContent = t; a.classList.add('on
 
 // ---------- levar até lá ----------
 let jeito = null;
-function linkRota(a, app, j) {
-  const ll = `${a.lat},${a.lon}`, para = encodeURIComponent(a.dest || ll);
-  if (app === 'waze') return `https://waze.com/ul?ll=${a.nav ? a.nav.join(',') : ll}&navigate=yes`;
-  if (app === 'apple') return `https://maps.apple.com/?daddr=${para}&dirflg=${{ pe: 'w', trem: 'r', carro: 'd' }[j]}`;
-  return `https://www.google.com/maps/dir/?api=1&destination=${para}&travelmode=${{ pe: 'walking', trem: 'transit', carro: 'driving' }[j]}`;
+// Abre o app de mapas instalado. Se ele não abrir em 1,5 s (app não instalado), vai pela versão web.
+function linkApp(a, app, j, cls, texto, extra = '') {
+  const l = linksRota(a, app, j);
+  return `<a class="${cls}" href="${esc(l.app)}" data-web="${esc(l.web)}" ${extra}>${texto}</a>`;
+}
+document.addEventListener('click', (ev) => {
+  const l = ev.target.closest('a[data-web]'); if (!l) return;
+  const web = l.dataset.web, t = setTimeout(() => { if (!document.hidden) location.href = web; }, 1500);
+  document.addEventListener('visibilitychange', () => clearTimeout(t), { once: true });
+}, true);
+
+// ---------- caminho pelas ruas ----------
+let caminho = null, buscando = false;
+const caminhoAtual = () => { if (traj) return null; const a = alvoAtual(); return caminho && a && caminho.para === `${a.lat},${a.lon}` && pos && distancia(pos, caminho.de) < 80 ? caminho : null; };
+async function buscaCaminho(a) {
+  if (buscando || simula || !navigator.onLine || !pos) return;
+  const para = `${a.lat},${a.lon}`, carro = dia().modo === 'carro';
+  if (caminho && caminho.para === para && distancia(pos, caminho.de) < 40 && Date.now() - caminho.t < 180000) return;
+  if (caminho?.falhou && caminho.para === para && Date.now() - caminho.t < 60000) return;
+  buscando = true;
+  try {
+    const r = await fetch(urlCaminho(pos, carro && a.nav ? { lat: a.nav[0], lon: a.nav[1] } : a, carro)), j = r.ok ? await r.json() : null, rt = j?.routes?.[0];
+    caminho = rt ? { para, de: { ...pos }, t: Date.now(), coords: rt.geometry.coordinates, m: rt.distance, s: rt.duration } : { para, de: { ...pos }, t: Date.now(), falhou: true };
+  } catch { caminho = { para, de: { ...pos }, t: Date.now(), falhou: true }; }
+  buscando = false; render();
 }
 function folha(html) { $('folha').innerHTML = html; if (!$('folha').open) $('folha').showModal(); }
 function folhaLeva() {
   const a = traj?.para || alvoAtual(); if (!a) return;
   jeito ||= traj && traj.modo !== 'uber' ? traj.modo : dia().modo;
-  const op = (app, c) => `<a class="bt ${c}" data-a="usaNav" data-k="${app}" href="${esc(linkRota(a, app, jeito))}" target="_blank" rel="noopener">${NOMES[app]}</a>`;
+  const op = (app, c) => linkApp(a, app, jeito, `bt ${c}`, NOMES[app], `data-a="usaNav" data-k="${app}"`);
   folha(`<h2>Ir para ${esc(a.nome)}</h2><div class="dupla" style="--n:3">${[['pe', 'A pé'], ['trem', 'Transporte'], ['carro', 'Carro']].map(([k, t]) => `<button data-a="jeito" data-k="${k}" aria-pressed="${jeito === k}">${t}</button>`).join('')}</div>
     <div class="pilha">${op('google', 'p')}${op('apple', 'c')}${jeito === 'carro' ? op('waze', 'c') : ''}
     <button class="bt" data-a="fechaFolha">Cancelar</button></div>`);

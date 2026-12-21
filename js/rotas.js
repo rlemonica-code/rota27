@@ -113,3 +113,5 @@ export function acompanha(rota, i, pos) {
 }
 
 export const linkUber = (p) => `https://m.uber.com/looking?pickup=my_location&drop[0]=${encodeURIComponent(JSON.stringify({ latitude: p.lat, longitude: p.lon, addressLine1: p.nome, addressLine2: p.dest || '' }))}`;
+// No app da Tela de Início, link https abre um navegador por cima; o esquema uber:// abre o app instalado.
+export const appUber = (p) => `uber://?action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=${p.lat}&dropoff%5Blongitude%5D=${p.lon}&dropoff%5Bnickname%5D=${encodeURIComponent(p.nome)}&dropoff%5Bformatted_address%5D=${encodeURIComponent(p.dest || p.nome)}`;

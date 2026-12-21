@@ -60,3 +60,13 @@ test('mapa offline cabe no limite', async () => {
   const { default: r } = await import('/home/claude/roteiro/roteiro.mjs').catch(() => ({ default: null })); if (!r) return;
   for (const c of ['nyc', 'orl']) { const n = quadros(r.dias.filter((d) => d.cidade === c).flatMap((d) => d.completo.map((s) => r.lugares[s.id]))).length; console.log(c, n, 'quadros'); assert.ok(n < 2900); }
 });
+test('rota abre o app com as coordenadas do destino', async () => {
+  const { linksRota, urlCaminho } = await import('../js/geo.js');
+  const a = { lat: 40.758, lon: -73.9855, dest: 'Times Square, New York' };
+  assert.equal(linksRota(a, 'apple', 'pe').app, 'maps://?daddr=40.758000,-73.985500&dirflg=w');
+  assert.equal(linksRota(a, 'google', 'trem').app, 'comgooglemaps://?daddr=40.758000,-73.985500&directionsmode=transit');
+  assert.match(linksRota(a, 'google', 'carro').web, /destination=40\.758000,-73\.985500&travelmode=driving$/);
+  assert.equal(linksRota({ ...a, nav: [40.7, -73.9] }, 'waze', 'carro').app, 'waze://?ll=40.700000,-73.900000&navigate=yes');
+  assert.equal(urlCaminho({ lat: 40.75, lon: -73.99 }, a, false), 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/-73.99000,40.75000;-73.98550,40.75800?overview=full&geometries=geojson');
+  assert.match(urlCaminho({ lat: 28.4, lon: -81.5 }, a, true), /routed-car\/route\/v1\/driving\//);
+});
