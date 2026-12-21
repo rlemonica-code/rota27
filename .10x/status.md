@@ -1,1 +1,1 @@
-Fase: verificação. Falta entrega (GitHub Pages) e ligar o Firebase.
+Fase: entrega. Correções de iPhone (faixas do iOS 26, Me leva, caminho pelas ruas) publicadas em 2026-12-21.

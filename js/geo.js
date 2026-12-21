@@ -85,3 +85,20 @@ export function quadros(pontos, anel = 1) {
   }
   return [...s];
 }
+
+// Abre o app de mapas já com a rota. Destino em coordenadas: o endereço em texto às vezes cai no lugar errado.
+// No app da Tela de Início, link https abre um navegador por cima em vez do app; por isso o esquema do próprio app.
+const MODOS = { google: { pe: 'walking', trem: 'transit', carro: 'driving' }, apple: { pe: 'w', trem: 'r', carro: 'd' } };
+export function linksRota(a, app, jeito) {
+  const [lat, lon] = a.nav || [a.lat, a.lon], ll = `${(+lat).toFixed(6)},${(+lon).toFixed(6)}`;
+  if (app === 'waze') return { app: `waze://?ll=${ll}&navigate=yes`, web: `https://waze.com/ul?ll=${ll}&navigate=yes` };
+  if (app === 'apple') return { app: `maps://?daddr=${ll}&dirflg=${MODOS.apple[jeito]}`, web: `https://maps.apple.com/?daddr=${ll}&dirflg=${MODOS.apple[jeito]}` };
+  return { app: `comgooglemaps://?daddr=${ll}&directionsmode=${MODOS.google[jeito]}`,
+    web: `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=${MODOS.google[jeito]}` };
+}
+
+// Caminho pelas ruas, do servidor público do OpenStreetMap (FOSSGIS). Sem chave.
+export function urlCaminho(de, para, carro) {
+  const perfil = carro ? 'routed-car/route/v1/driving' : 'routed-foot/route/v1/foot';
+  return `https://routing.openstreetmap.de/${perfil}/${de.lon.toFixed(5)},${de.lat.toFixed(5)};${(+para.lon).toFixed(5)},${(+para.lat).toFixed(5)}?overview=full&geometries=geojson`;
+}
