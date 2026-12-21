@@ -68,6 +68,8 @@ export function deMOTIS(j) {
   return j.itineraries.map((it) => {
     const trechos = it.legs.map((l) => {
       const base = { pontos: decodifica(l.legGeometry?.points || '', l.legGeometry?.precision ?? 6), dur: l.duration, sai: Date.parse(l.startTime), chega: Date.parse(l.endTime), de: l.from.name, para: l.to.name, destino: { lat: l.to.lat, lon: l.to.lon } };
+      // Baldeação vem sem desenho: usa uma reta e não cobra que a pessoa ande em cima dela.
+      if (base.pontos.length < 2) { base.pontos = [{ lat: l.from.lat, lon: l.from.lon }, base.destino]; base.reto = true; }
       if (l.mode === 'WALK') return { ...base, tipo: 'pe', dist: l.distance ?? null };
       return { ...base, tipo: TIPO[l.mode] || 'onibus', linha: l.routeShortName || l.displayName || '', cor: cor(l.routeColor, '#1B2427'), tinta: cor(l.routeTextColor, '#FFFFFF'),
         sentido: l.headsign || '', paradas: (l.intermediateStops?.length || 0) + 1, vivo: !!l.realTime };
@@ -79,11 +81,23 @@ export function deMOTIS(j) {
     .filter((r) => { const k = r.trechos.map((t) => t.linha || '').join('>'); if (vistos.has(k)) return false; vistos.add(k); return true; })
     .sort((a, b) => a.chega - b.chega).slice(0, 4);
 }
-export function rotaTrem(de, para, { soOnibus = false, quando = null } = {}) {
-  const q = new URLSearchParams({ fromPlace: `${de.lat},${de.lon}`, toPlace: `${para.lat},${para.lon}`, numItineraries: '5' });
-  if (quando) q.set('time', new Date(quando).toISOString());
-  if (soOnibus) q.set('transitModes', 'BUS');
-  return pega(`${TRENS}?${q}`).then(deMOTIS);
+// O Transitous não tem o AirTrain do JFK. Sem ele, não há saída do aeroporto: emenda até Jamaica e segue de lá.
+const JFK = { lat: 40.6447, lon: -73.7823 }, JAMAICA = { lat: 40.6993, lon: -73.8086 }, AIRTRAIN = 1080;
+const trechoAirTrain = (de, sai) => ({ tipo: 'trem', linha: 'AirTrain', cor: '#1B2427', tinta: '#FFFFFF', sentido: 'Jamaica Station', de: 'seu terminal', para: 'Jamaica Station', final: true, paradas: 1,
+  aviso: 'Passa toda hora, em todos os terminais. Você paga na saída, em Jamaica.', sai, chega: sai + AIRTRAIN * 1000, dur: AIRTRAIN, pontos: [{ lat: de.lat, lon: de.lon }, { lat: 40.6613, lon: -73.8075 }, JAMAICA], destino: JAMAICA });
+
+export async function rotaTrem(de, para, { soOnibus = false, quando = null } = {}) {
+  const jfk = !soOnibus && distancia(de, JFK) < 3500 && distancia(para, JFK) > 5000;
+  const t0 = quando ? +new Date(quando) : Date.now(), ini = jfk ? JAMAICA : de;
+  const pede = (raio) => {
+    const q = new URLSearchParams({ fromPlace: `${ini.lat},${ini.lon}`, toPlace: `${para.lat},${para.lon}`, numItineraries: '5', time: new Date(t0 + (jfk ? (AIRTRAIN + 300) * 1000 : 0)).toISOString() });
+    if (soOnibus) q.set('transitModes', 'BUS');
+    if (raio) q.set('radius', raio);
+    return pega(`${TRENS}?${q}`).then(deMOTIS);
+  };
+  let r = await pede();
+  if (!r.length) r = await pede('1000'); // parque, shopping e aeroporto: o ponto cai longe da calçada
+  return jfk ? r.map((x) => { const a = trechoAirTrain(de, x.sai - (AIRTRAIN + 120) * 1000); return { ...x, sai: a.sai, dur: (x.chega - a.sai) / 1000, trechos: [a, ...x.trechos] }; }) : r;
 }
 
 // ---------- acompanhar ----------
@@ -104,9 +118,9 @@ export function naLinha(pos, pts) {
 
 // Diz onde a pessoa está na rota. Não guarda nada: quem chama guarda o trecho.
 export function acompanha(rota, i, pos) {
-  const t = rota.trechos[i], ultimo = i === rota.trechos.length - 1;
+  const t = rota.trechos[i];
   if (t.tipo !== 'pe' && t.tipo !== 'carro') return { acabou: distancia(pos, t.destino) < 120, fora: 0 };
-  if (t.pontos.length < 2) return { acabou: !ultimo && distancia(pos, t.destino) < 60, fora: 0, resta: 0 };
+  if (t.reto) { const resta = distancia(pos, t.destino); return { acabou: resta < 50, fora: 0, resta, feito: 0 }; }
   const l = naLinha(pos, t.pontos);
   const passos = t.passos || [], prox = passos.findIndex((p, k) => k > 0 && p.ini > l.feito + 5);
   return { ...l, passo: prox < 0 ? passos.length - 1 : prox, ate: prox < 0 ? l.resta : passos[prox].ini - l.feito, acabou: l.resta < (t.tipo === 'carro' ? 60 : 30) && l.fora < 60 };

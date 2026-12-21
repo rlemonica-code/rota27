@@ -17,7 +17,7 @@ const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[k]}</svg>`
 export const placaLinha = (t) => (t.tipo === 'pe' ? `<span class="anda">${ico('pe')}${Math.max(1, Math.round(t.dur / 60))}</span>`
   : `<span class="linhaT ${t.tipo === 'metro' && t.linha.length < 3 ? 'bola' : ''}" style="background:${t.cor};color:${t.tinta}">${esc(t.linha)}</span>`);
 
-const ERRO = { rede: 'Sem internet para calcular a rota. A seta da placa continua apontando o caminho.', vazio: 'Não achei rota assim. Tente outro jeito de ir.' };
+const ERRO = { rede: 'Sem internet para calcular a rota. A seta da placa continua apontando o caminho.', vazio: 'Não há metrô nem ônibus bom para este trecho. Vá de carro ou Uber.' };
 
 export function placaPlano(T) {
   return `<div class="guia">Como ir</div><div class="chapa"><div><div style="flex:1;min-width:0"><h1>${esc(T.para.nome)}</h1><p>Saindo de: ${esc(T.de.nome)}</p></div><button class="fecha" data-a="encerra" aria-label="Fechar rota">×</button></div></div>`;
@@ -34,11 +34,11 @@ export function painelPlano(T) {
   else if (!T.op[T.modo]) c = '<p role="status">Calculando a rota...</p>';
   else if (T.modo === 'trem') {
     c = `<div class="opcoes">${T.op.trem.map((r, i) => { const n = r.trechos.filter((x) => x.tipo !== 'pe').length; return `<button data-a="opcao" data-n="${i}" aria-pressed="${T.i === i}"><span class="cadeia">${r.trechos.map(placaLinha).join('<i>›</i>')}</span><strong>${tempo(r.dur)}</strong><small>Sai ${horaNY(r.sai)}, chega ${horaNY(r.chega)}. ${n > 1 ? `${n - 1} ${n > 2 ? 'baldeações' : 'baldeação'}` : 'Direto'}</small></button>`; }).join('')}</div>
-      <div class="linha"><button class="bt p" data-a="comeca">Começar</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
+      <div class="linha"><button class="bt p" data-a="comeca">${T.previa && !T.de.real ? 'Simular rota' : 'Começar'}</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
   } else {
     const r = T.op[T.modo];
     c = `<div class="entre"><strong>${tempo(r.dur)}</strong><span>${textoDistancia(r.dist)}${T.modo === 'carro' ? ` (${milhas(r.dist)})` : ''}</span></div>${T.modo === 'carro' ? '<p>Tempo sem trânsito. Quem dirige não mexe no celular.</p>' : '<p>Pelas ruas, com indicação de cada curva.</p>'}
-      <div class="linha"><button class="bt p" data-a="comeca">Começar</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
+      <div class="linha"><button class="bt p" data-a="comeca">${T.previa && !T.de.real ? 'Simular rota' : 'Começar'}</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
   }
   const rodape = `<div class="linha" style="justify-content:space-between">${T.modo === 'trem' ? `<button class="rota" style="width:auto;text-align:left" data-a="soOnibus" aria-pressed="${T.soOnibus}"><u>${T.soOnibus ? 'Incluir metrô' : 'Evitar escadas: só ônibus'}</u></button>` : '<span></span>'}<button class="rota" style="width:auto" data-a="outroApp"><u>${T.modo === 'carro' ? 'Ver trânsito no Waze' : 'Outro app'}</u></button></div>`;
   return `${abas}${T.previa && T.modo === 'trem' ? '<p class="nota" style="margin:0 0 8px">Prévia com os horários de amanhã às 11h. Na viagem, usa o horário da hora.</p>' : ''}${c}${rodape}`;
@@ -57,7 +57,7 @@ export function agora(T) {
     const fim = prox ? (prox.tipo === 'metro' ? `a estação ${t.para}` : prox.tipo === 'onibus' ? `o ponto ${t.para}` : t.para) : T.para.nome;
     return { titulo: `Ande até ${fim}`, detalhe: a.resta ? textoDistancia(a.resta) : tempo(t.dur), giro: T.giro };
   }
-  return { titulo: `${t.tipo === 'metro' ? 'Metrô' : t.tipo === 'onibus' ? 'Ônibus' : 'Trem'} ${t.linha}, sentido ${t.sentido}`, detalhe: `Desça em ${t.para}, ${t.paradas === 1 ? 'próxima parada' : `${t.paradas}ª parada`}`, linha: t };
+  return { titulo: `${t.tipo === 'metro' ? 'Metrô' : t.tipo === 'onibus' ? 'Ônibus' : 'Trem'} ${t.linha}, sentido ${t.sentido}`, detalhe: `Desça em ${t.para}, ${t.final ? 'parada final' : t.paradas === 1 ? 'próxima parada' : `${t.paradas}ª parada`}`, linha: t };
 }
 
 export function placaGuia(T) {
@@ -69,7 +69,7 @@ export function painelGuia(T, voz) {
   const r = T.rota, t = r.trechos[T.trecho], prox = r.trechos[T.trecho + 1];
   const chega = r.modo === 'trem' ? r.chega : Date.now() + (T.a?.total ? r.dur * (T.a.resta / T.a.total) : r.dur) * 1000;
   let extra = '';
-  if (t.tipo !== 'pe' && t.tipo !== 'carro') extra = `Sai às ${horaNY(t.sai)}, de ${t.de}. ${t.tipo === 'metro' ? 'Pague encostando o cartão ou o celular na catraca.' : ''}`;
+  if (t.tipo !== 'pe' && t.tipo !== 'carro') extra = t.aviso || `Sai às ${horaNY(t.sai)}, de ${t.de}. ${t.tipo === 'metro' ? 'Pague encostando o cartão ou o celular na catraca.' : ''}`;
   else if (prox) extra = `Depois: ${nomeTipo[prox.tipo] || ''} ${prox.linha} às ${horaNY(prox.sai)}, sentido ${prox.sentido}`;
   const passa = r.modo !== 'trem' ? '' : `<button class="bt p" data-a="avanca">${!prox ? 'Cheguei' : t.tipo === 'pe' ? 'Já embarquei' : 'Já desci'}</button>`;
   return `<div class="entre"><strong>Chega às ${horaNY(chega)}</strong><span>${esc(T.para.nome)}</span></div><p>${esc(extra)}</p>
@@ -81,7 +81,7 @@ export function listaPassos(rota, para) {
   const li = rota.trechos.flatMap((t) => {
     if (t.passos) return t.passos.map((p) => `<li>${esc(p.texto)}${p.dist > 20 ? `<small>${textoDistancia(p.dist)}</small>` : ''}</li>`);
     if (t.tipo === 'pe') return [`<li>Ande até ${esc(t.para === 'END' ? para.nome : t.para)}<small>${tempo(t.dur)}</small></li>`];
-    return [`<li><span class="cadeia">${placaLinha(t)} <b>${horaNY(t.sai)}, ${esc(t.de)}</b></span>Sentido ${esc(t.sentido)}<small>Desça em ${esc(t.para)} às ${horaNY(t.chega)}, ${t.paradas === 1 ? '1 parada' : `${t.paradas} paradas`}</small></li>`];
+    return [`<li><span class="cadeia">${placaLinha(t)} <b>${horaNY(t.sai)}, ${esc(t.de)}</b></span>Sentido ${esc(t.sentido)}<small>Desça em ${esc(t.para)} às ${horaNY(t.chega)}, ${t.final ? 'parada final' : t.paradas === 1 ? '1 parada' : `${t.paradas} paradas`}</small></li>`];
   });
   return `<h2>Passos até ${esc(para.nome)}</h2><ol class="passos">${li.join('')}</ol><div class="pilha"><button class="bt c" data-a="fechaFolha">Fechar</button></div>`;
 }

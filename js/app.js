@@ -22,7 +22,7 @@ let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, 
 let pos = null, bruto = null, erroGPS = '', rumo = null, simula = null, statusSync = '', baixando = null, tela = null;
 let traj = null;
 let procuraVersao = null;
-const VERSAO = 6; // igual ao sw.js
+const VERSAO = 7; // igual ao sw.js
 const pares = {};
 const filtro = new FiltroGPS();
 let chegada = new DetectorChegada();
@@ -322,7 +322,7 @@ async function busca(T, m) {
     const r = m === 'trem' ? await rotaTrem(T.de, T.para, { soOnibus: bus, quando: T.previa ? amanha : null }) : await rotaRua(T.de, m === 'carro' ? T.carroPara : T.para, m);
     T[`indo_${m}`] = false;
     if (m === 'trem' && bus !== T.soOnibus) return busca(T, m);
-    if (m === 'trem' && !r.length) T.erro.trem = 'vazio'; else T.op[m] = r;
+    if (m === 'trem' && !r.length) { T.erro.trem = 'vazio'; if (T.modo === 'trem' && !T.escolheu) { T.modo = 'carro'; if (T === traj) avisa('Sem metrô ou ônibus bom neste trecho. Mostrando de carro.'); } } else T.op[m] = r;
   } catch (e) { T[`indo_${m}`] = false; T.erro[m] = /sem rota|HTTP 4/.test(e.message) ? 'vazio' : 'rede'; }
   if (T !== traj) return;
   render(); if (m === T.modo && !T.guia) mostraTraj();
@@ -336,7 +336,10 @@ function mostraTraj() {
 }
 function comecaRota() {
   const r = escolhida(); if (!r) return;
-  if (!traj.de.real) return avisa(eu.gps ? 'Isto é uma prévia. A rota começa quando você estiver na cidade. Para testar, use Simular este dia.' : 'Ligue o GPS para ser guiado.');
+  if (!traj.de.real) { // longe da cidade: percorre a rota com GPS de mentira
+    const T = traj; comecaSimulacao(dia(), r.trechos.find((t) => t.pontos.length)?.pontos[0]); traj = T; T.de = { ...T.de, real: true };
+    pos = { ...simula.p0, acc: 8, t: 0 }; avisa('Simulação: o GPS de mentira segue a rota.');
+  }
   Object.assign(traj, { rota: r, guia: true, trecho: 0, a: null, falado: '', inicio: Date.now() });
   seguir = true; pedeBussola(); acesaNaRota(true); guardaRota(); segueRota(); narra();
 }
@@ -443,7 +446,7 @@ const acoes = {
   taxista: () => { const a = traj?.para || alvoAtual(), frase = `Please take me to ${a.dest}`; folha(`<p>Please take me to:</p><p class="taxi" lang="en">${esc(a.dest)}</p><div class="pilha"><button class="bt p" data-a="ouvir" data-t="${esc(frase)}">Ouvir em inglês</button><button class="bt c" data-a="fechaFolha">Fechar</button></div>`); },
   largaAlvo: () => { alvo = null; }, apaga: (b) => { S.grava(b.dataset.k, null); alvo = null; },
   leva: () => abrePlano(), outroApp: () => { jeito = null; folhaLeva(); },
-  modo: (b) => { traj.modo = b.dataset.k; busca(traj, traj.modo); mostraTraj(); }, opcao: (b) => { traj.i = +b.dataset.n; mostraTraj(); },
+  modo: (b) => { traj.modo = b.dataset.k; traj.escolheu = true; busca(traj, traj.modo); mostraTraj(); }, opcao: (b) => { traj.i = +b.dataset.n; mostraTraj(); },
   refaz: () => { delete traj.erro[traj.modo]; busca(traj, traj.modo); },
   soOnibus: () => { traj.soOnibus = !traj.soOnibus; eu.soOnibus = traj.soOnibus; salvaEu(); delete traj.op.trem; delete traj.erro.trem; traj.i = 0; busca(traj, 'trem'); },
   comeca: () => comecaRota(), encerra: () => encerraRota(), avanca: () => avancaTrecho(),
@@ -508,12 +511,13 @@ async function telaAcesa() {
 }
 
 // ---------- simulação ----------
-function comecaSimulacao(d) {
+function comecaSimulacao(d, p0) {
   const memoria = { getItem: () => JSON.stringify({ itens: { ritmo: S.itens.ritmo } }), setItem() {} };
   const ps = paradas(d), carro = d.modo === 'carro';
   simula = { dia: d, S, pos, min: ps[0].inicio ?? 600, t: 0 };
   S = new Estado(memoria); filtro.zera(); chegada = new DetectorChegada(); traj = null; alvo = null; paradaAberta = null; seguir = true; aba = 'mapa';
-  let p = { lat: ps[0].lat + (carro ? 0.05 : 0.006), lon: ps[0].lon - (carro ? 0.02 : 0.002) };
+  let p = p0 || { lat: ps[0].lat + (carro ? 0.05 : 0.006), lon: ps[0].lon - (carro ? 0.02 : 0.002) };
+  simula.p0 = p;
   const passo = () => {
     const alvoP = proxima();
     if (!alvoP) return;
