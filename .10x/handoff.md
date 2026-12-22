@@ -1,1 +1,1 @@
-Fase: rotas no app prontas no ramo mobilidade. Falta autorização para publicar, Firebase e teste em iPhone.
+Fase: entrega v9. GPS real em qualquer lugar, busca de lugares, simulação removida. Falta Firebase e avaliação em iPhone.

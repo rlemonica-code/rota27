@@ -96,9 +96,3 @@ export function linksRota(a, app, jeito) {
   return { app: `comgooglemaps://?daddr=${ll}&directionsmode=${MODOS.google[jeito]}`,
     web: `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=${MODOS.google[jeito]}` };
 }
-
-// Caminho pelas ruas, do servidor público do OpenStreetMap (FOSSGIS). Sem chave.
-export function urlCaminho(de, para, carro) {
-  const perfil = carro ? 'routed-car/route/v1/driving' : 'routed-foot/route/v1/foot';
-  return `https://routing.openstreetmap.de/${perfil}/${de.lon.toFixed(5)},${de.lat.toFixed(5)};${(+para.lon).toFixed(5)},${(+para.lat).toFixed(5)}?overview=full&geometries=geojson`;
-}

@@ -1,1 +1,1 @@
-Fase: entrega. Correções de iPhone (iOS 26, apps de mapa) e rotas no app juntas em app-4. Falta Firebase e avaliação em iPhone.
+Fase: entrega v9. GPS real em qualquer lugar, busca de lugares, simulação removida. Falta Firebase e avaliação em iPhone.

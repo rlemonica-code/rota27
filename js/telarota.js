@@ -3,7 +3,9 @@ import { textoDistancia } from './geo.js';
 import { linkUber, appUber, nomeTipo } from './rotas.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const relogio = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+let relogio, zona = 0;
+export function fuso(tz) { if (tz !== zona) { zona = tz; relogio = new Intl.DateTimeFormat('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }); } }
+fuso('America/New_York');
 export const horaNY = (t) => relogio.format(t).replace(':', 'h');
 export const tempo = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
 const milhas = (m) => `${(m / 1609.34).toFixed(1).replace('.', ',')} mi`;
@@ -25,7 +27,9 @@ export function placaPlano(T) {
 
 export function painelPlano(T) {
   const t = (k) => (T.op[k] ? tempo((k === 'trem' ? T.op.trem[0] : T.op[k]).dur) : T.erro[k] || (k === 'pe' && T.longeAPe) ? '—' : k === 'uber' ? 'Abrir' : '...');
-  const abas = `<div class="modos" role="group" aria-label="Como ir">${[['pe', 'A pé'], ['trem', 'Metrô'], ['carro', 'Carro'], ['uber', 'Uber']].map(([k, n]) => `<button data-a="modo" data-k="${k}" aria-pressed="${T.modo === k}">${ico(k)}<span>${k === 'trem' && T.cidade === 'orl' ? 'Ônibus' : n}</span><b>${t(k)}</b></button>`).join('')}</div>`;
+  const abas = `<div class="modos" role="group" aria-label="Como ir">${[['pe', 'A pé'], ['trem', 'Metrô'], ['carro', 'Carro'], ['uber', 'Uber']].map(([k, n]) => `<button data-a="modo" data-k="${k}" aria-pressed="${T.modo === k}">${ico(k)}<span>${k === 'trem' && T.cidade !== 'nyc' ? 'Ônibus' : n}</span><b>${t(k)}</b></button>`).join('')}</div>`;
+  const botoes = T.de.real ? '<div class="linha"><button class="bt p" data-a="comeca">Começar</button><button class="bt c" data-a="passos">Ver passos</button></div>'
+    : '<div class="linha"><button class="bt p" data-a="passos">Ver passos</button></div><p class="nota">Você está longe daqui. O guia por GPS liga quando chegar na cidade. Para usar agora, feche e busque um lugar perto de você.</p>';
   let c;
   if (T.modo === 'uber') {
     c = `<p class="ende">${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}</p><div class="linha"><a class="bt p" href="${esc(appUber(T.carroPara))}" data-web="${esc(linkUber(T.carroPara))}">Abrir no Uber</a><button class="bt c" data-a="copia" data-t="${esc(T.para.dest || `${T.para.lat}, ${T.para.lon}`)}">Copiar endereço</button></div><p class="nota">O Uber abre com o destino pronto e mostra o preço antes de você confirmar.</p>${T.para.dest ? '<button class="rota" data-a="taxista"><u>Mostrar endereço ao taxista</u></button>' : ''}`;
@@ -34,14 +38,14 @@ export function painelPlano(T) {
   else if (!T.op[T.modo]) c = '<p role="status">Calculando a rota...</p>';
   else if (T.modo === 'trem') {
     c = `<div class="opcoes">${T.op.trem.map((r, i) => { const n = r.trechos.filter((x) => x.tipo !== 'pe').length; return `<button data-a="opcao" data-n="${i}" aria-pressed="${T.i === i}"><span class="cadeia">${r.trechos.map(placaLinha).join('<i>›</i>')}</span><strong>${tempo(r.dur)}</strong><small>Sai ${horaNY(r.sai)}, chega ${horaNY(r.chega)}. ${n > 1 ? `${n - 1} ${n > 2 ? 'baldeações' : 'baldeação'}` : 'Direto'}</small></button>`; }).join('')}</div>
-      <div class="linha"><button class="bt p" data-a="comeca">${T.previa && !T.de.real ? 'Simular rota' : 'Começar'}</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
+      ${botoes}`;
   } else {
     const r = T.op[T.modo];
     c = `<div class="entre"><strong>${tempo(r.dur)}</strong><span>${textoDistancia(r.dist)}${T.modo === 'carro' ? ` (${milhas(r.dist)})` : ''}</span></div>${T.modo === 'carro' ? '<p>Tempo sem trânsito. Quem dirige não mexe no celular.</p>' : '<p>Pelas ruas, com indicação de cada curva.</p>'}
-      <div class="linha"><button class="bt p" data-a="comeca">${T.previa && !T.de.real ? 'Simular rota' : 'Começar'}</button><button class="bt c" data-a="passos">Ver passos</button></div>`;
+      ${botoes}`;
   }
   const rodape = `<div class="linha" style="justify-content:space-between">${T.modo === 'trem' ? `<button class="rota" style="width:auto;text-align:left" data-a="soOnibus" aria-pressed="${T.soOnibus}"><u>${T.soOnibus ? 'Incluir metrô' : 'Evitar escadas: só ônibus'}</u></button>` : '<span></span>'}<button class="rota" style="width:auto" data-a="outroApp"><u>${T.modo === 'carro' ? 'Ver trânsito no Waze' : 'Outro app'}</u></button></div>`;
-  return `${abas}${T.previa && T.modo === 'trem' ? '<p class="nota" style="margin:0 0 8px">Prévia com os horários de amanhã às 11h. Na viagem, usa o horário da hora.</p>' : ''}${c}${rodape}`;
+  return `${abas}${T.previa && T.modo === 'trem' ? '<p class="nota" style="margin:0 0 8px">Horários de amanhã às 11h, como exemplo.</p>' : ''}${c}${rodape}`;
 }
 
 const seta = (g) => `<svg width="42" height="50" viewBox="0 0 46 54" aria-hidden="true" style="transform:rotate(${Math.round(g)}deg)"><path d="M23 52V10M6 26L23 7l17 19" fill="none" stroke="#fff" stroke-width="8"/></svg>`;
@@ -69,7 +73,7 @@ export function painelGuia(T, voz) {
   const r = T.rota, t = r.trechos[T.trecho], prox = r.trechos[T.trecho + 1];
   const chega = r.modo === 'trem' ? r.chega : Date.now() + (T.a?.total ? r.dur * (T.a.resta / T.a.total) : r.dur) * 1000;
   let extra = '';
-  if (t.tipo !== 'pe' && t.tipo !== 'carro') extra = t.aviso || `Sai às ${horaNY(t.sai)}, de ${t.de}. ${t.tipo === 'metro' ? 'Pague encostando o cartão ou o celular na catraca.' : ''}`;
+  if (t.tipo !== 'pe' && t.tipo !== 'carro') extra = t.aviso || `Sai às ${horaNY(t.sai)}, de ${t.de}. ${t.tipo === 'metro' && T.cidade === 'nyc' ? 'Pague encostando o cartão ou o celular na catraca.' : ''}`;
   else if (prox) extra = `Depois: ${nomeTipo[prox.tipo] || ''} ${prox.linha} às ${horaNY(prox.sai)}, sentido ${prox.sentido}`;
   const passa = r.modo !== 'trem' ? '' : `<button class="bt p" data-a="avanca">${!prox ? 'Cheguei' : t.tipo === 'pe' ? 'Já embarquei' : 'Já desci'}</button>`;
   return `<div class="entre"><strong>Chega às ${horaNY(chega)}</strong><span>${esc(T.para.nome)}</span></div><p>${esc(extra)}</p>
