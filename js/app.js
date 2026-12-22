@@ -5,7 +5,7 @@ import { Estado, Sync } from './sync.js';
 import { baixaMapa } from './offline.js';
 import { rotaRua, rotaTrem, acompanha } from './rotas.js';
 import { placaPlano, painelPlano, placaGuia, painelGuia, listaPassos, agora, fuso } from './telarota.js';
-import { buscaLugar } from './lugares.js';
+import { buscaLugar, buscaHotel, enderecoDe, CIDADES } from './lugares.js';
 import { BANCO } from '../config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +23,7 @@ let sub = 'dias', aba = 'mapa', diaId = null, alvo = null, paradaAberta = null, 
 let pos = null, bruto = null, erroGPS = '', rumo = null, statusSync = '', baixando = null, tela = null;
 let traj = null;
 let procuraVersao = null;
-const VERSAO = 9; // igual ao sw.js
+const VERSAO = 10; // igual ao sw.js
 const pares = {};
 const filtro = new FiltroGPS();
 const chegada = new DetectorChegada();
@@ -59,19 +59,27 @@ const hotel = (c) => S.le(`hotel:${c}`) || R.hoteis[c];
 const horario = (p) => (p.horario ? hora(p.horario) + (p.fim ? ` até ${hora(p.fim)}` : '') : '');
 const PERTO = 150000; // até aqui dá para ir por terra: vale rota e guia
 const perto = (p) => !!pos && !!p && distancia(pos, p) < PERTO;
+// Longe da viagem o mapa abre em você, com o seu endereço na placa. O roteiro fica a um toque.
+let modoEu = false, onde = null, ondeT = 0, rascunho = null;
+const emCasa = () => modoEu && !!pos && !alvo && !traj && !rascunho;
 const cidadeDe = (p) => (Math.abs(p.lat - 40.75) < 0.6 && Math.abs(p.lon + 73.95) < 0.8 ? 'nyc' : Math.abs(p.lat - 28.5) < 0.9 && Math.abs(p.lon + 81.3) < 0.9 ? 'orl' : '');
 
 // ---------- mapa ----------
 let mapa, pinos = [], pinoEu, pinosGente = {}, assinatura = '';
 function criaMapa() {
+  const ultima = eu.gps && JSON.parse(localStorage.getItem('ultima') || 'null');
+  if (ultima && !traj && !pos) modoEu = !!ultima.longe;
   try {
-    mapa = new maplibre.Map({ container: 'mapa', style: 'mapa-estilo.json', center: [-73.99, 40.74], zoom: 12, attributionControl: false, dragRotate: false, pitchWithRotate: false });
+    mapa = new maplibre.Map({ container: 'mapa', style: 'mapa-estilo.json', center: ultima ? [ultima.lon, ultima.lat] : [-73.99, 40.74], zoom: ultima ? 15 : 12, attributionControl: false, dragRotate: false, pitchWithRotate: false });
   } catch { mapa = null; $('mapa').textContent = ''; return; }
   mapa.addControl(new maplibre.AttributionControl({ compact: true }), 'bottom-left');
   // Créditos abertos por 5 s, como pede o OpenStreetMap; depois viram o botão (i) e liberam o mapa.
   setTimeout(() => { const c = document.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); }, 5000);
   mapa.touchZoomRotate.disableRotation();
-  mapa.on('dragstart', () => { seguir = false; foco = ''; $('centrar').classList.remove('on'); });
+  mapa.on('dragstart', () => { seguir = false; foco = ''; vista = metaCam = null; $('centrar').classList.remove('on'); });
+  mapa.on('zoomstart', (e) => { if (e.originalEvent) vista = metaCam = null; });
+  mapa.on('moveend', confereCamera);
+  mapa.on('click', (e) => { if (rascunho) pontoNoMapa(e.lngLat); });
   // Segurar o dedo no mapa escolhe aquele ponto como destino.
   let dedo = null; const solta = () => { clearTimeout(dedo); dedo = null; };
   mapa.on('touchstart', (e) => { solta(); if (e.points.length === 1 && !traj) dedo = setTimeout(() => pontoNoMapa(e.lngLat), 600); });
@@ -98,21 +106,37 @@ const linha = (cs) => ({ type: 'Feature', properties: {}, geometry: { type: 'Lin
 const el = (classe, html = '') => { const e = document.createElement('div'); e.className = classe; e.innerHTML = html; return e; };
 const poe = (e, p) => new maplibre.Marker({ element: e }).setLngLat([p.lon, p.lat]).addTo(mapa);
 
-function enquadra() {
-  if (!mapa) return;
-  const b = new maplibre.LngLatBounds();
-  for (const p of paradas()) b.extend([p.lon, p.lat]);
-  const alt = $('painel').offsetHeight;
-  mapa.fitBounds(b, { padding: { top: $('placa').getBoundingClientRect().bottom + 22, bottom: alt + 22, left: 85, right: 85 }, maxZoom: 15, duration: 600 });
+// Toda mudança de câmera passa por aqui. Se algo corta a animação (toque, barra do navegador), a câmera termina o serviço;
+// se a placa ou o painel mudam de tamanho, enquadra de novo. Para quando a pessoa mexe no mapa.
+let vista = null, moldeVista = '', metaCam = null;
+const molde = () => [$('mapa').clientWidth, $('mapa').clientHeight, Math.round($('placa').getBoundingClientRect().bottom), $('painel').offsetHeight].join();
+function cabe(pontos, maxZoom = 16, lado = 80) {
+  const b = new maplibre.LngLatBounds(); for (const p of pontos) b.extend([p.lon, p.lat]);
+  const topo = $('placa').getBoundingClientRect().bottom + 28, painel = $('painel').offsetHeight;
+  const base = painel + (!traj && $('mapa').clientHeight - topo - painel > 160 ? 95 : 30); // acima dos botões Buscar e Onde estou, se couber
+  const cam = mapa.cameraForBounds(b, { padding: { top: topo, bottom: base, left: lado, right: lado }, maxZoom });
+  metaCam = cam ? { center: cam.center, zoom: cam.zoom } : { center: b.getCenter(), zoom: 13 };
+  const longe = distancia(coord(mapa.getCenter()), coord(maplibre.LngLat.convert(metaCam.center))) > 30000;
+  mapa.easeTo({ ...metaCam, duration: longe ? 0 : 600 });
 }
+const coord = (l) => ({ lat: l.lat, lon: l.lng });
+function mostra(f) { if (!mapa) return; seguir = false; vista = f; moldeVista = molde(); f(); }
+const meio = () => ($('placa').getBoundingClientRect().bottom + 20 - $('painel').offsetHeight) / 2;
+function confereCamera(e) {
+  if (e.originalEvent) return;
+  if (metaCam) { const m = metaCam, a = mapa.project(m.center), b = mapa.project(mapa.getCenter()); metaCam = null; if (Math.abs(mapa.getZoom() - m.zoom) > 0.05 || Math.hypot(a.x - b.x, a.y - b.y) > 6) mapa.jumpTo(m); return; }
+  if (seguir && pos && camPos) { const a = mapa.project([pos.lon, pos.lat]), c = $('mapa'); if (Math.hypot(a.x - c.clientWidth / 2, a.y - c.clientHeight / 2 - meio()) > 12) camPos = ''; }
+}
+const enquadra = () => mostra(() => cabe(paradas(), 15, 85));
 
 function desenhaMapa() {
-  $('centrar').classList.toggle('on', seguir && !!pos);
+  $('centrar').classList.toggle('on', seguir && !!pos); $('centrar').setAttribute('aria-pressed', seguir && !!pos);
   document.documentElement.style.setProperty('--painel', `${$('painel').offsetHeight}px`);
   if (!mapa) return;
   desenhaTraj();
-  const d = dia(), ps = paradas(), prox = proxima(), h = hotel(d.cidade), carro = S.le('carro'), enc = S.le('encontro');
-  const nova = JSON.stringify([d.id, ritmo(), ps.map((p) => estadoDe(p, prox)[0]), prox?.id, h, carro, enc, alvo?.solto && [alvo.lat, alvo.lon]]);
+  if (vista && molde() !== moldeVista) { moldeVista = molde(); vista(); }
+  const d = dia(), ps = paradas(), prox = proxima(), hs = Object.keys(CIDADES).map(hotel).filter(Boolean), carro = S.le('carro'), enc = S.le('encontro');
+  const nova = JSON.stringify([d.id, ritmo(), ps.map((p) => estadoDe(p, prox)[0]), prox?.id, hs, carro, enc, alvo?.solto && [alvo.lat, alvo.lon]]);
   if (nova !== assinatura) {
     const mudouDia = assinatura.slice(0, 12) !== nova.slice(0, 12);
     assinatura = nova;
@@ -123,12 +147,12 @@ function desenhaMapa() {
       e.textContent = p.n; e.setAttribute('aria-label', p.nome); e.dataset.a = 'abre'; e.dataset.id = p.id;
       pinos.push(poe(e, p));
     }
-    if (h) pinos.push(poe(el('casa', 'Hotel'), h));
+    for (const h of hs) pinos.push(poe(el('casa', 'Hotel'), h));
     if (carro) pinos.push(poe(el('casa carro', 'P'), carro));
     if (alvo?.solto) pinos.push(poe(el('casa destino', 'Destino'), alvo));
     if (enc) pinos.push(poe(el('casa enc', 'Encontro'), enc));
     mapa.getSource('rota')?.setData(linha(ps.length > 1 ? ps.map((p) => [p.lon, p.lat]) : []));
-    if (mudouDia && (!seguir || !perto(ps[0])) && !traj && !foco) enquadra();
+    if (mudouDia && !modoEu && !(seguir && perto(ps[0])) && !traj && !foco && !alvo && !rascunho) { const s = seguir; enquadra(); if (!pos) seguir = s; }
   }
   const c = caminhoAtual();
   if (c !== caminhoNoMapa && mapa.getSource('caminho')) { caminhoNoMapa = c; mapa.getSource('caminho').setData(linha(c ? c.pontos.map((p) => [p.lon, p.lat]) : [])); }
@@ -153,19 +177,29 @@ function desenhaMapa() {
 // Segue a pessoa sem brigar com o zoom dela: só mexe no zoom quando começa a seguir ou muda de etapa.
 let foco = '', camChave = '', camPos = '', caminhoNoMapa = null, precisaoNoMapa = '';
 function camera(c) {
-  const topo = $('placa').getBoundingClientRect().bottom + 20, base = $('painel').offsetHeight;
   if (!traj && !foco && c && c.dist > 150) { // abriu perto do destino: mostra você e o caminho, uma vez por caminho
-    if (camChave === `c${c.para}`) return; camChave = `c${c.para}`;
-    const b = new maplibre.LngLatBounds([pos.lon, pos.lat], [pos.lon, pos.lat]); c.pontos.forEach((p) => b.extend([p.lon, p.lat]));
-    return mapa.fitBounds(b, { padding: { top: topo + 20, bottom: base + 30, left: 50, right: 80 }, maxZoom: 17, duration: 600 });
+    if (camChave === `c${c.para}`) return; camChave = `c${c.para}`; camPos = '';
+    return cabe([pos, ...c.pontos], 17, 65);
   }
-  const chave = traj?.guia ? `g${traj.inicio}:${traj.trecho}` : `e${foco}`, aqui = `${pos.lat.toFixed(5)},${pos.lon.toFixed(5)}`;
+  const chave = traj?.guia ? `g${traj.inicio}:${traj.trecho}` : `e${foco}`, aqui = `${pos.lat.toFixed(5)},${pos.lon.toFixed(5)},${molde()}`;
   if (chave === camChave && aqui === camPos) return;
-  const op = { center: [pos.lon, pos.lat], duration: 600, offset: [0, (topo - base) / 2] }; // offset, não padding: o padding fica preso no mapa e estraga os próximos enquadramentos
+  metaCam = vista = null;
+  const longe = distancia(coord(mapa.getCenter()), pos) > 30000;
+  const op = { center: [pos.lon, pos.lat], duration: longe ? 0 : 600, offset: [0, meio()] }; // offset, não padding: o padding fica preso no mapa e estraga os próximos enquadramentos
   if (chave !== camChave) op.zoom = traj?.guia ? { pe: 16.5, carro: 15.5 }[traj.rota.trechos[traj.trecho].tipo] || 13.5 : 16;
   camChave = chave; camPos = aqui; mapa.easeTo(op);
 }
-function pontoNoMapa(l) { navigator.vibrate?.(30); alvo = { nome: 'Ponto no mapa', lat: +l.lat.toFixed(6), lon: +l.lng.toFixed(6), k: 'busca', solto: true, extra: 'Ponto que você marcou' }; render(); }
+async function pontoNoMapa(l) {
+  navigator.vibrate?.(30);
+  const p = alvo = { nome: 'Ponto no mapa', lat: +l.lat.toFixed(6), lon: +l.lng.toFixed(6), k: 'busca', solto: true, ponto: true, extra: 'Ponto que você marcou' }; render();
+  try { const e = await enderecoDe(p); p.dest = e.dest; if (alvo === p) render(); } catch { /* fica só o ponto */ }
+}
+// Lê o endereço de onde a pessoa está, só com o app na tela e sem repetir à toa.
+async function pedeEndereco() {
+  if (!emCasa() || document.hidden || !navigator.onLine || (onde && distancia(onde, pos) < 60) || Date.now() - ondeT < 30000) return;
+  ondeT = Date.now(); const p = { lat: pos.lat, lon: pos.lon };
+  try { onde = { ...p, ...(await enderecoDe(p)) }; } catch { return; } render();
+}
 
 // ---------- telas ----------
 function alvoAtual() {
@@ -182,9 +216,30 @@ const ICONE = {
 const atalho = (a, k, t) => `<button data-a="${a}" data-k="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>${t}</button>`;
 const NOMES = { google: 'Google Maps', apple: 'Mapas da Apple', waze: 'Waze' };
 
+function linhaGPS() {
+  const velho = pos && Date.now() - ultimoFix > 60000;
+  return !eu.gps ? '<div class="gps"><span>Ligue o GPS para ver onde você está e ser guiado.</span><button class="bt v" data-a="ligarGPS">Ligar GPS</button></div>'
+    : erroGPS ? `<div class="gps"><span>${esc(erroGPS)}</span><button class="bt v" data-a="ligarGPS">Tentar de novo</button></div>`
+      : `<button class="sinal ${!pos || velho ? 'fraco' : ''}" data-a="centrar"><i></i>${!pos ? 'Procurando o sinal do GPS' : velho ? `Última posição ${haQuanto(ultimoFix)}` : `GPS ligado, precisão de ${textoDistancia(bruto.acc)}${bruto.acc > 150 ? '. Sinal fraco' : ''}`}</button>`;
+}
+const atalhosGente = () => [...Object.entries(pares).filter(([, p]) => Date.now() - p.t < 432e5).map(([id, p]) => `<button data-a="par" data-id="${esc(id)}"><span class="ini" aria-hidden="true">${esc(p.nome[0] || '?')}</span>${esc(p.nome)}${pos ? ` ${textoDistancia(distancia(pos, p))}` : ''}</button>`)];
+const ende = (p) => (p.dest?.startsWith(`${p.nome}, `) ? p.dest.slice(p.nome.length + 2) : p.dest || '');
+const atalhosHTML = (l) => (l.length ? `<div class="atalhos">${l.join('')}</div>` : '');
+function telaEu() {
+  pedeEndereco();
+  const novo = onde && distancia(onde, pos) < 250 ? onde : null, f = faltam();
+  pinta($('placa'), `<div class="guia">Você está aqui${navigator.onLine ? '' : '. Sem internet'}</div><div class="chapa"><div><div style="flex:1;min-width:0"><h1>${esc(novo?.rua || 'Sua localização')}</h1><p>${esc(novo ? novo.local : navigator.onLine ? 'Lendo o endereço' : 'O endereço aparece quando a internet voltar')}</p></div></div></div>`);
+  pinta($('painel'), `${linhaGPS()}${f > 0 ? `<p>Faltam ${f} dias para a viagem.</p>` : ''}<div class="linha"><button class="bt p" data-a="hoteis">Hotéis</button><button class="bt c" data-a="tudo">Ver a viagem</button></div>${atalhosHTML(atalhosGente())}`);
+}
+function telaMarcar() {
+  pinta($('placa'), `<div class="guia">Hotel em ${CIDADES[rascunho.c].nome}</div><div class="chapa"><div><div style="flex:1"><h1>Toque onde fica o hotel</h1><p>Aproxime o mapa para acertar a rua</p></div><button class="fecha" data-a="largaAlvo" aria-label="Cancelar">×</button></div></div>`);
+  pinta($('painel'), `<p>${rascunho.texto ? `Procurando: ${esc(rascunho.texto)}` : 'Você confirma antes de salvar.'}</p><div class="linha"><button class="bt c" data-a="mudaHotel" data-k="${rascunho.c}">Voltar para a busca</button></div>`);
+}
 function telaMapa() {
   document.body.classList.toggle('guiando', !!traj?.guia); document.body.classList.toggle('planejando', !!traj && !traj.guia);
   if (traj) { fuso(traj.previa || traj.cidade ? 'America/New_York' : undefined); pinta($('placa'), traj.guia ? placaGuia(traj) : placaPlano(traj)); return pinta($('painel'), traj.guia ? painelGuia(traj, eu.voz !== false) : painelPlano(traj)); }
+  if (rascunho && !alvo) return telaMarcar();
+  if (emCasa()) return telaEu();
   const d = dia(), a = alvoAtual(), prox = !alvo && a;
   const reta = a && pos ? distancia(pos, a) : null, dist = reta != null && reta < PERTO ? reta : null;
   let info = 'Todas as paradas feitas';
@@ -196,27 +251,24 @@ function telaMapa() {
   if (dist != null && dist >= (a.r || 40)) buscaCaminho(a);
   const giro = dist == null ? 0 : direcao(pos, a) - (rumo ?? 0);
   const miolo = `<h1>${esc(a ? a.nome : 'Dia completo')}</h1><p>${esc(info)}</p>`;
-  pinta($('placa'), `<div class="guia">Dia ${d.n}, ${semana(d.data)} ${dataCurta(d.data)}${navigator.onLine ? '' : '. Sem internet'}</div>
+  pinta($('placa'), `<div class="guia">${alvo ? (alvo.k === 'hotel' ? esc(alvo.extra) : 'Destino') : `Dia ${d.n}, ${semana(d.data)} ${dataCurta(d.data)}`}${navigator.onLine ? '' : '. Sem internet'}</div>
     <div class="chapa"><div>${dist == null ? '' : `<svg width="42" height="50" viewBox="0 0 46 54" aria-hidden="true" style="transform:rotate(${Math.round(giro)}deg)"><path d="M23 52V10M6 26L23 7l17 19" fill="none" stroke="#fff" stroke-width="8"/></svg>`}
     ${prox ? `<button class="vai" data-a="abre" data-id="${prox.id}" aria-label="Ver detalhes: ${esc(prox.nome)}, ${esc(info)}">${miolo}</button>` : `<div style="flex:1">${miolo}</div>`}${alvo ? '<button class="fecha" data-a="largaAlvo" aria-label="Voltar ao roteiro">×</button>' : ''}</div></div>`);
 
   const atraso = prox && d.data === hoje() && prox.inicio != null ? minutosAgora() - prox.inicio : null;
   const estado = atraso == null ? '' : atraso > 15 ? `<span class="mal">Atraso de ${duracao(atraso)}</span>` : '<span class="ok">No horário</span>';
-  const velho = pos && Date.now() - ultimoFix > 60000;
-  const sinal = !eu.gps ? '<div class="gps"><span>Ligue o GPS para ver onde você está e ser guiado.</span><button class="bt v" data-a="ligarGPS">Ligar GPS</button></div>'
-    : erroGPS ? `<div class="gps"><span>${esc(erroGPS)}</span><button class="bt v" data-a="ligarGPS">Tentar de novo</button></div>`
-      : `<button class="sinal ${!pos || velho ? 'fraco' : ''}" data-a="centrar"><i></i>${!pos ? 'Procurando o sinal do GPS' : velho ? `Última posição ${haQuanto(ultimoFix)}` : `GPS ligado, precisão de ${textoDistancia(bruto.acc)}${bruto.acc > 150 ? '. Sinal fraco' : ''}`}</button>`;
+  const sinal = linhaGPS();
   const leva = '<button class="bt p" data-a="leva">Me leva</button>';
   const atalhos = [
-    ...Object.entries(pares).filter(([, p]) => Date.now() - p.t < 432e5).map(([id, p]) => `<button data-a="par" data-id="${esc(id)}"><span class="ini" aria-hidden="true">${esc(p.nome[0] || '?')}</span>${esc(p.nome)}${pos ? ` ${textoDistancia(distancia(pos, p))}` : ''}</button>`),
-    atalho('hotel', 'hotel', hotel(d.cidade) ? 'Hotel' : 'Salvar hotel'),
+    ...atalhosGente(),
+    atalho('hotel', 'hotel', hotel(d.cidade) && pos && cidadeDe(pos) === d.cidade ? 'Hotel' : 'Hotéis'),
     d.modo === 'carro' && atalho('carro', 'carro', S.le('carro') ? 'Meu carro' : 'Salvar vaga'),
     BANCO && atalho('encontro', 'encontro', 'Encontro'),
     atalho('tudo', 'tudo', 'Ver o dia')
   ].filter(Boolean).join('');
   const corpo = prox
-    ? `<div class="entre"><strong>${esc(horario(prox) || prox.como)}</strong>${estado}</div><p>${esc(prox.horario ? prox.como : '')}</p><div class="linha">${leva}<button class="bt c" data-a="cheguei" data-id="${prox.id}">Cheguei</button></div>`
-    : a ? `<div class="entre"><strong>${esc(a.extra || 'Destino escolhido')}</strong></div><p>${esc(a.dest || '')}</p><div class="linha">${leva}${alvo.k === 'busca' && cidadeDe(a) ? '<button class="bt c" data-a="ehHotel">É meu hotel</button>' : S.le(alvo.apaga) ? `<button class="bt c" data-a="apaga" data-k="${alvo.apaga}">Apagar</button>` : ''}</div>`
+    ? `<div class="entre"><strong>${esc(horario(prox) || prox.como)}</strong>${estado}</div><p>${esc(prox.horario ? prox.como : '')}</p><div class="linha">${leva}${dist == null && faltam() > 0 ? `<button class="bt c" data-a="abre" data-id="${prox.id}">Detalhes</button>` : `<button class="bt c" data-a="cheguei" data-id="${prox.id}">Cheguei</button>`}</div>`
+    : a ? `<div class="entre"><strong>${esc(a.extra || 'Destino escolhido')}</strong></div><p>${esc(ende(a))}</p><div class="linha">${leva}${alvo.k === 'busca' && cidadeDe(a) ? '<button class="bt c" data-a="ehHotel">É meu hotel</button>' : alvo.k === 'hotel' ? `<button class="bt c" data-a="mudaHotel" data-k="${alvo.cidade}">Mudar hotel</button>` : S.le(alvo.apaga) ? `<button class="bt c" data-a="apaga" data-k="${alvo.apaga}">Apagar</button>` : ''}</div>`
       : `<p>${'Bom descanso. O próximo dia já está no roteiro.'}</p><div class="linha"><button class="bt p" data-a="proximoDia">Ver o próximo dia</button></div>`;
   pinta($('painel'), `${sinal}${corpo}<div class="atalhos">${atalhos}</div>`);
 }
@@ -234,7 +286,7 @@ function telaViagem() {
   const todas = new Set(R.dias.flatMap((d) => paradas(d).map((p) => p.id)));
   const n = [...todas].filter(feito).length, f = faltam();
   const cidade = (c, nome, cls) => { const ds = R.dias.filter((d) => d.cidade === c);
-    return `<div class="faixa ${cls}"><h2>${nome}</h2><span>${dataCurta(ds[0].data)} a ${dataCurta(ds.at(-1).data)}</span></div>${ds.map((d) => { const ps = paradas(d), k = ps.filter((p) => feito(p.id)).length;
+    return `<div class="faixa ${cls}"><h2>${nome}</h2><span>${dataCurta(ds[0].data)} a ${dataCurta(ds.at(-1).data)}</span></div><button class="item" data-a="mudaHotel" data-k="${c}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONE.hotel}</svg><span><strong>${esc(hotel(c)?.nome || 'Colocar o hotel')}</strong><small style="display:block">${esc(hotel(c) ? ende(hotel(c)) || 'Ponto marcado no mapa' : 'Nome ou endereço')}</small></span><small>${hotel(c) ? 'Mudar' : ''}</small></button>${ds.map((d) => { const ps = paradas(d), k = ps.filter((p) => feito(p.id)).length;
       return `<button class="item ${d.data === hoje() ? 'hoje' : ''}" data-a="vaiDia" data-id="${d.id}"><b>${d.n}</b><span>${esc(d.titulo)}</span><small>${k ? `${k} de ${ps.length}` : `${semana(d.data).slice(0, 3)} ${dataCurta(d.data)}`}</small></button>`; }).join('')}`; };
   const agora = iso(new Date());
   const res = R.reservas.map((r) => { const ok = !!S.le(`res:${r.id}`);
@@ -247,7 +299,7 @@ function telaViagem() {
     <section class="sec"><h2>Ajustes</h2>${liga('acesa', 'Manter a tela acesa', eu.acesa, 'Gasta mais bateria')}</section>
     <section class="sec"><h2>Tamanho da letra</h2><div class="dupla" style="--n:3">${[[0, 'Do iPhone'], [1.15, 'Grande'], [1.3, 'Maior']].map(([v, t]) => `<button data-a="letra" data-k="${v}" aria-pressed="${(eu.letra || 0) === v}">${t}</button>`).join('')}</div></section>
     <section class="sec"><h2>Emergência nos EUA</h2><a class="bt c" href="tel:911">Ligar para 911</a><p class="nota">Polícia, bombeiros e ambulância. Só para emergência de verdade.</p></section>
-    <section class="sec"><h2>De onde vêm as rotas</h2><p class="nota">Ruas: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM da FOSSGIS</a>, dados do <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">corrigir o mapa</a>). Busca: Nominatim. Metrô e ônibus: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>. Ao pedir uma rota ou busca, a sua posição e o destino vão para esses serviços. <a href="https://github.com/rlemonica-code/rota27" target="_blank" rel="noopener">Código e contato</a>.</p></section>
+    <section class="sec"><h2>De onde vêm as rotas</h2><p class="nota">Ruas: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM da FOSSGIS</a>, dados do <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">corrigir o mapa</a>). Busca: Nominatim. Metrô e ônibus: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>. Para ler seu endereço, buscar e traçar rota, a sua posição e o destino vão para esses serviços. <a href="https://github.com/rlemonica-code/rota27" target="_blank" rel="noopener">Código e contato</a>.</p></section>
     <section class="sec"><h2>Versão ${VERSAO}</h2><button class="bt c" style="width:100%" data-a="versao">Procurar atualização</button></section>
     <section class="sec"><button class="item" data-a="sair"><span>Sair deste iPhone</span></button></section>` };
   const falta = R.reservas.filter((r) => !S.le(`res:${r.id}`)).length;
@@ -309,7 +361,7 @@ async function buscaCaminho(a) {
   catch { caminho = { para, de, t: Date.now() }; }
   buscando = false; render();
 }
-function folha(html) { $('folha').innerHTML = html; if (!$('folha').open) $('folha').showModal(); }
+function folha(html, cheia) { $('folha').classList.toggle('cheia', !!cheia); $('folha').innerHTML = html; if (!$('folha').open) $('folha').showModal(); }
 function folhaLeva() {
   const a = traj?.para || alvoAtual(); if (!a) return;
   jeito ||= traj && traj.modo !== 'uber' ? traj.modo : dia().modo;
@@ -356,9 +408,7 @@ async function busca(T, m) {
 function mostraTraj() {
   const r = traj && escolhida(); render();
   if (!r || !mapa) return;
-  seguir = false; const b = new maplibre.LngLatBounds();
-  for (const t of r.trechos) for (const p of t.pontos) b.extend([p.lon, p.lat]);
-  if (!b.isEmpty()) mapa.fitBounds(b, { padding: { top: $('placa').offsetHeight + 50, bottom: $('painel').offsetHeight + 30, left: 40, right: 40 }, maxZoom: 16, duration: 600 });
+  mostra(() => cabe(r.trechos.flatMap((t) => t.pontos), 16, 45));
 }
 function comecaRota() {
   const r = escolhida(); if (!r) return;
@@ -368,7 +418,7 @@ function comecaRota() {
 }
 function encerraRota(chegou) {
   if (traj?.guia) { if (!chegou) speechSynthesis?.cancel(); acesaNaRota(false); }
-  traj = null; localStorage.removeItem('trajeto'); camChave = ''; seguir = perto(alvoAtual()); foco = ''; if (!seguir) enquadra();
+  traj = null; localStorage.removeItem('trajeto'); camChave = ''; seguir = perto(alvoAtual()); foco = ''; if (seguir) return; if (!perto(alvoAtual()) && pos && modoEu) seguir = true; else enquadra();
 }
 function guardaRota() { if (traj?.guia) { const { para, carroPara, de, cidade, modo, rota, trecho, inicio } = traj; localStorage.setItem('trajeto', JSON.stringify({ para, carroPara, de, cidade, modo, rota, trecho, inicio })); } }
 function retomaRota() {
@@ -438,19 +488,23 @@ function carimba(id, chegou) {
   if (traj?.para.id === id) encerraRota();
   paradaAberta = { id, chegou };
 }
+const soRoteiro = () => { alvo = rascunho = null; if (modoEu) { modoEu = false; seguir = false; } };
 const acoes = {
   aba: (b) => { aba = b.dataset.k; }, abre: (b) => { paradaAberta = { id: b.dataset.id }; $('parada').scrollTop = 0; },
   fechaParada: () => { if (paradaAberta.chegou) aba = 'mapa'; paradaAberta = null; }, cheguei: (b) => { carimba(b.dataset.id, true); $('parada').scrollTop = 0; },
   descarimba: (b) => { S.grava(`ck:${b.dataset.id}`, null); paradaAberta = null; },
   marca: (b) => S.grava(b.dataset.k, S.le(b.dataset.k) ? null : true),
   ritmo: (b) => S.grava('ritmo', b.dataset.k),
-  passa: (b) => { if (traj && !traj.guia) encerraRota(); diaId = R.dias[R.dias.indexOf(dia()) + +b.dataset.n].id; alvo = null; $('dia').scrollTop = 0; },
-  vaiDia: (b) => { if (traj && !traj.guia) encerraRota(); diaId = b.dataset.id; alvo = null; aba = 'dia'; $('dia').scrollTop = 0; },
-  proximoDia: () => { if (traj && !traj.guia) encerraRota(); const p = R.dias[R.dias.indexOf(dia()) + 1]; if (p) diaId = p.id; aba = 'dia'; },
+  passa: (b) => { if (traj && !traj.guia) encerraRota(); diaId = R.dias[R.dias.indexOf(dia()) + +b.dataset.n].id; soRoteiro(); $('dia').scrollTop = 0; },
+  vaiDia: (b) => { if (traj && !traj.guia) encerraRota(); diaId = b.dataset.id; soRoteiro(); aba = 'dia'; $('dia').scrollTop = 0; },
+  proximoDia: () => { if (traj && !traj.guia) encerraRota(); const p = R.dias[R.dias.indexOf(dia()) + 1]; if (p) diaId = p.id; soRoteiro(); aba = 'dia'; },
   par: (b) => { alvo = { par: b.dataset.id }; mostraAlvo(pares[b.dataset.id]); },
-  hotel: () => { const p = hotel(dia().cidade); if (p) return miraEm('hotel', p, p.nome || 'Hotel', `hotel:${dia().cidade}`);
-    if (!pos || cidadeDe(pos) !== dia().cidade) return avisa('Toque em Buscar, ache o hotel e escolha É meu hotel. Ou toque aqui quando estiver nele.');
-    S.grava(`hotel:${dia().cidade}`, { ...aqui(), nome: 'Hotel' }); avisa('Hotel salvo neste ponto'); },
+  hotel: () => { const c = dia().cidade, p = hotel(c); if (p && pos && cidadeDe(pos) === c) return verHotel(c); folhaHoteis(); },
+  hoteis: () => folhaHoteis(), mudaHotel: (b) => folhaHotel(b.dataset.k), verHotel: (b) => { $('folha').close(); verHotel(b.dataset.k); },
+  apagaHotel: (b) => { S.grava(`hotel:${b.dataset.k}`, null); if (alvo?.k === 'hotel') alvo = null; folhaHoteis(); avisa('Hotel apagado'); },
+  escolheHotel: (b) => { const p = achados[+b.dataset.n]; salvaHotel(b.dataset.k, p.hotel ? p : { ...p, nome: 'Hotel' }); },
+  aquiHotel: (b) => { salvaHotel(b.dataset.k, { ...aqui(), nome: 'Hotel', dest: onde && distancia(onde, pos) < 60 ? onde.dest : null }); },
+  marcaHotel: (b) => { const c = b.dataset.k; rascunho = { c, texto: $('q')?.value.trim() || '' }; $('folha').close(); alvo = null; modoEu = false; aba = 'mapa'; render(); mostra(() => cabe([CIDADES[c]], 12)); },
   carro: () => { const p = S.le('carro'); if (p) return miraEm('carro', p, 'Meu carro');
     if (!pos) return avisa('Ligue o GPS. Quando estacionar, toque aqui para salvar a vaga.');
     S.grava('carro', aqui()); avisa('Vaga salva'); },
@@ -458,19 +512,20 @@ const acoes = {
     if (!pos) return avisa('Ligue o GPS para marcar um ponto de encontro.');
     folha('<h2>Marcar encontro onde você está?</h2><p style="margin-bottom:16px">O ponto aparece no mapa de vocês dois.</p><div class="pilha"><button class="bt p" data-a="marcaEncontro">Marcar aqui</button><button class="bt" data-a="fechaFolha">Cancelar</button></div>'); },
   marcaEncontro: () => { $('folha').close(); S.grava('encontro', aqui()); avisa(sync?.pronto ? 'Ponto de encontro enviado' : 'Sem conexão. O ponto vai assim que a internet voltar.'); },
-  tudo: () => { seguir = false; foco = ''; alvo = null; enquadra(); },
+  tudo: () => { foco = ''; alvo = null; modoEu = false; render(); enquadra(); },
   // Um pedido de permissão por vez: o iPhone descarta o segundo se vierem juntos. A bússola fica para o próximo toque.
-  ligarGPS: () => { eu.gps = true; salvaEu(); erroGPS = ''; seguir = true; foco = 'eu'; camChave = ''; ligaGPS(); },
+  ligarGPS: () => { largaLonge(); eu.gps = true; salvaEu(); erroGPS = ''; seguir = true; foco = 'eu'; camChave = ''; ligaGPS(); },
+  regiao: (b) => { regiao = b.dataset.k; for (const x of $('folha').querySelectorAll('[data-a=regiao]')) x.setAttribute('aria-pressed', x === b); },
   buscar: () => folhaBusca(), achou: (b) => { const p = achados[+b.dataset.n]; $('folha').close(); alvo = { ...p, k: 'busca', solto: true, extra: 'Lugar que você buscou' }; aba = 'mapa'; mostraAlvo(p); },
-  ehHotel: () => { const c = cidadeDe(alvo), { nome, lat, lon, dest } = alvo; S.grava(`hotel:${c}`, { nome, lat, lon, dest: dest || null, por: eu.nome }); alvo = null; avisa(`Hotel de ${c === 'nyc' ? 'Nova York' : 'Orlando'} salvo`); },
-  voltaHoje: () => { diaId = null; alvo = null; }, sub: (b) => { sub = b.dataset.k; $('viagem').scrollTop = 0; },
+  ehHotel: () => salvaHotel(cidadeDe(alvo), alvo.ponto ? { ...alvo, nome: 'Hotel', dest: rascunho?.texto || alvo.dest } : alvo),
+  voltaHoje: () => { diaId = null; soRoteiro(); }, sub: (b) => { sub = b.dataset.k; $('viagem').scrollTop = 0; },
   letra: (b) => { eu.letra = +b.dataset.k; salvaEu(); aplicaLetra(); },
   pula: (b) => { S.grava(`pl:${b.dataset.id}`, pulou(b.dataset.id) ? null : true); paradaAberta = null; },
   nota: (b) => { const id = b.dataset.id; folha(`<h2>Anotação: ${esc(R.lugares[id].nome)}</h2><label for="txt" class="nota">Aparece para vocês dois. Não guarde senha de banco nem número de cartão.</label><textarea id="txt" maxlength="500">${esc(S.le(`nt:${id}`)?.txt)}</textarea><div class="pilha" style="margin-top:12px"><button class="bt p" data-a="salvaNota" data-id="${id}">Salvar anotação</button><button class="bt" data-a="fechaFolha">Cancelar</button></div>`); $('txt').focus(); },
   salvaNota: (b) => { const txt = $('txt').value.trim(); S.grava(`nt:${b.dataset.id}`, txt ? { txt, por: eu.nome } : null); $('folha').close(); avisa(txt ? 'Anotação salva' : 'Anotação apagada'); },
   usaNav: () => $('folha').close(),
   taxista: () => { const a = traj?.para || alvoAtual(), frase = `Please take me to ${a.dest}`; folha(`<p>Please take me to:</p><p class="taxi" lang="en">${esc(a.dest)}</p><div class="pilha"><button class="bt p" data-a="ouvir" data-t="${esc(frase)}">Ouvir em inglês</button><button class="bt c" data-a="fechaFolha">Fechar</button></div>`); },
-  largaAlvo: () => { alvo = null; }, apaga: (b) => { S.grava(b.dataset.k, null); alvo = null; },
+  largaAlvo: () => { alvo = null; if (rascunho) { rascunho = null; enquadra(); } else if (modoEu) { seguir = true; camChave = ''; } }, apaga: (b) => { S.grava(b.dataset.k, null); alvo = null; },
   leva: () => abrePlano(), outroApp: () => { jeito = null; folhaLeva(); },
   modo: (b) => { traj.modo = b.dataset.k; traj.escolheu = true; busca(traj, traj.modo); mostraTraj(); }, opcao: (b) => { traj.i = +b.dataset.n; mostraTraj(); },
   refaz: () => { delete traj.erro[traj.modo]; busca(traj, traj.modo); },
@@ -479,7 +534,7 @@ const acoes = {
   passos: () => folha(listaPassos(traj.rota || escolhida(), traj.para)),
   voz: () => { eu.voz = eu.voz === false; salvaEu(); if (eu.voz) { traj.falado = ''; narra(); } else speechSynthesis?.cancel(); },
   copia: async (b) => { try { await navigator.clipboard.writeText(b.dataset.t); avisa('Endereço copiado'); } catch { folha(`<h2>Copie o endereço</h2><p class="taxi" style="user-select:all;-webkit-user-select:all">${esc(b.dataset.t)}</p><div class="pilha"><button class="bt c" data-a="fechaFolha">Fechar</button></div>`); } }, jeito: (b) => { jeito = b.dataset.k; folhaLeva(); }, fechaFolha: () => $('folha').close(),
-  centrar: () => { seguir = true; foco = 'eu'; camChave = ''; if (!eu.gps || !pos || erroGPS) return acoes.ligarGPS(); pedeBussola(); if (Date.now() - ultimoFix > 15000) ligaGPS(); },
+  centrar: () => { largaLonge(); seguir = true; foco = 'eu'; camChave = ''; if (!eu.gps || !pos || erroGPS) return acoes.ligarGPS(); pedeBussola(); if (Date.now() - ultimoFix > 15000) ligaGPS(); },
   ouvir: (b) => { const f = new SpeechSynthesisUtterance(b.dataset.t); f.lang = 'en-US'; f.rate = 0.85; speechSynthesis.cancel(); speechSynthesis.speak(f); },
   liga: (b) => { const k = b.dataset.k; eu[k] = !eu[k]; salvaEu(); if (k === 'compartilha') { ultimoEnvio = null; eu[k] ? mandaPosicao() : sync?.posicao(null); } if (k === 'acesa') telaAcesa(); },
   baixa: async (b) => { const c = b.dataset.k; baixando = { c, p: 0 };
@@ -490,27 +545,43 @@ const acoes = {
   sair: async () => { if (!confirm('Sair apaga deste iPhone o código, os carimbos e as posições. Continuar?')) return; await sync?.posicao(null); sync?.desliga(); localStorage.clear(); location.reload(); }
 };
 document.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const r = acoes[b.dataset.a]?.(b); render(); if (r) { await r; render(); } });
-let achados = [];
+// "Onde estou" com um destino do outro lado do mundo na tela: larga o destino e mostra a pessoa.
+function largaLonge() { if (traj && !traj.guia) encerraRota(); rascunho = null; if (pos && !traj && !perto(alvoAtual())) { alvo = null; modoEu = true; } }
+function salvaHotel(c, { nome, lat, lon, dest }) {
+  S.grava(`hotel:${c}`, { nome, lat, lon, dest: dest || null, por: eu.nome }); rascunho = null; $('folha').close(); aba = 'mapa'; verHotel(c); avisa(`Hotel de ${CIDADES[c].nome} salvo`);
+}
+function verHotel(c) { const p = hotel(c); aba = 'mapa'; alvo = { ...p, nome: p.nome || 'Hotel', k: 'hotel', cidade: c, extra: `Hotel em ${CIDADES[c].nome}` }; mostraAlvo(p); }
+function folhaHoteis() {
+  folha(`<h2>Hotéis da viagem</h2>${Object.entries(CIDADES).map(([c, { nome }]) => { const h = hotel(c);
+    return `<section class="hotel"><h3>${nome}</h3>${h ? `<strong>${esc(h.nome || 'Hotel')}</strong><p>${esc(ende(h) || 'Ponto marcado no mapa')}</p><div class="linha"><button class="bt v" data-a="verHotel" data-k="${c}">Ver no mapa</button><button class="bt c" data-a="mudaHotel" data-k="${c}">Mudar</button></div>` : `<p>Sem hotel ainda.</p><button class="bt p" data-a="mudaHotel" data-k="${c}">Colocar endereço</button>`}</section>`; }).join('')}<button class="bt" style="width:100%" data-a="fechaFolha">Fechar</button>`);
+}
+function folhaHotel(c) {
+  const h = hotel(c);
+  folha(`<h2>Hotel em ${CIDADES[c].nome}</h2><form id="busca"><label for="q">Nome ou endereço do hotel</label><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="${c === 'nyc' ? '400 W 42nd St' : '7389 Universal Blvd'}"><button class="bt p">Buscar</button></form><div id="res" role="status">${h ? `<p class="nota">Salvo agora: ${esc(h.nome)}${ende(h) ? `, ${esc(ende(h))}` : ''}</p>` : '<p class="nota">Pode colar o endereço da reserva.</p>'}</div>
+    <div class="pilha" style="margin-top:14px">${pos && cidadeDe(pos) === c ? `<button class="bt c" data-a="aquiHotel" data-k="${c}">Estou no hotel agora</button>` : ''}<button class="bt c" data-a="marcaHotel" data-k="${c}">Marcar no mapa</button>${S.le(`hotel:${c}`) ? `<button class="bt" data-a="apagaHotel" data-k="${c}">Apagar o hotel salvo</button>` : ''}<button class="bt" data-a="fechaFolha">Cancelar</button></div>`, true);
+  ligaBusca((q) => buscaHotel(q, c), (p, i) => `<button class="item" data-a="escolheHotel" data-k="${c}" data-n="${i}"><span><strong>${esc(p.nome)}</strong><small style="display:block">${esc(ende(p))}</small></span><small class="ok">Salvar</small></button>`,
+    'Não achei em ' + CIDADES[c].nome + '. Tente só o número e a rua, ou toque em Marcar no mapa.');
+}
+let regiao = 'eu';
 function folhaBusca() {
-  folha(`<h2>Para onde?</h2><form id="busca"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Nome do lugar ou endereço" aria-label="Nome do lugar ou endereço"><button class="bt p">Buscar</button></form><div id="res" role="status"><p class="nota">Vale restaurante, farmácia ou um endereço perto da sua casa. Também dá para segurar o dedo em um ponto do mapa.</p></div><div class="pilha" style="margin-top:12px"><button class="bt" data-a="fechaFolha">Fechar</button></div>`);
+  if (!pos && regiao === 'eu') regiao = dia().cidade; else if (pos && !modoEu && !perto(alvoAtual())) regiao = dia().cidade; else if (pos) regiao = 'eu';
+  folha(`<h2>Para onde?</h2><div class="dupla" style="--n:3">${[['eu', 'Perto de mim'], ['nyc', 'Nova York'], ['orl', 'Orlando']].map(([k, t]) => `<button data-a="regiao" data-k="${k}" aria-pressed="${regiao === k}">${t}</button>`).join('')}</div><form id="busca"><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Nome do lugar ou endereço" aria-label="Nome do lugar ou endereço"><button class="bt p">Buscar</button></form><div id="res" role="status"><p class="nota">Também dá para segurar o dedo em um ponto do mapa.</p></div><button class="bt" style="width:100%;margin-top:12px" data-a="fechaFolha">Fechar</button>`, true);
+  ligaBusca((q) => buscaLugar(q, regiao === 'eu' ? pos : CIDADES[regiao]), (p, i) => `<button class="item" data-a="achou" data-n="${i}"><span><strong>${esc(p.nome)}</strong><small style="display:block">${esc(ende(p))}</small></span><small>${pos && regiao === 'eu' ? textoDistancia(p.m) : ''}</small></button>`, 'Não achei. Tente a rua, o número e a cidade.');
+}
+function ligaBusca(procura, item, vazio) {
   $('q').focus();
   $('busca').addEventListener('submit', async (ev) => {
-    ev.preventDefault(); const q = $('q').value.trim(), res = $('res'), bt = ev.target.querySelector('button'); if (q.length < 3) return;
-    $('q').blur(); bt.disabled = true; res.innerHTML = '<p class="nota">Buscando...</p>';
-    try {
-      const centro = pos || (mapa ? { lat: mapa.getCenter().lat, lon: mapa.getCenter().lng } : null);
-      achados = await buscaLugar(q, centro);
-      res.innerHTML = achados.length ? achados.map((p, i) => `<button class="item" data-a="achou" data-n="${i}"><span><strong>${esc(p.nome)}</strong><small style="display:block">${esc(p.dest)}</small></span><small>${pos ? textoDistancia(p.m) : ''}</small></button>`).join('') : '<p>Não achei. Tente o endereço com a cidade.</p>';
-    } catch { res.innerHTML = '<p>Sem resposta da busca. Confira a internet e tente de novo.</p>'; }
-    bt.disabled = false;
+    ev.preventDefault(); const q = $('q').value.trim(), res = $('res'), bt = ev.target.querySelector('button.p'); if (bt.disabled) return;
+    if (q.length < 3) { res.innerHTML = '<p>Escreva pelo menos 3 letras.</p>'; return; }
+    $('q').blur(); bt.disabled = true; bt.textContent = 'Buscando';
+    try { const r = await procura(q); if (!res.isConnected) return; achados = r; res.innerHTML = r.length ? r.map(item).join('') : `<p>${vazio}</p>`; }
+    catch { res.innerHTML = '<p>Sem resposta da busca. Confira a internet e tente de novo.</p>'; }
+    bt.disabled = false; bt.textContent = 'Buscar';
   });
 }
+let achados = [];
 function miraEm(k, p, nome, apaga = k) { alvo = { ...p, nome, k, apaga, extra: p.por ? `Marcado por ${p.por}` : '' }; mostraAlvo(p); }
-function mostraAlvo(p) {
-  seguir = false; foco = ''; render(); if (!mapa) return;
-  const b = new maplibre.LngLatBounds([p.lon, p.lat], [p.lon, p.lat]); if (perto(p)) b.extend([pos.lon, pos.lat]);
-  mapa.fitBounds(b, { padding: { top: $('placa').getBoundingClientRect().bottom + 30, bottom: $('painel').offsetHeight + 35, left: 80, right: 80 }, maxZoom: 16, duration: 600 });
-}
+function mostraAlvo(p) { foco = ''; render(); mostra(() => cabe(perto(p) ? [p, pos] : [p])); }
 
 // ---------- GPS ----------
 let vigia = null, ligadoEm = 0, ultimoEnvio = null;
@@ -528,7 +599,11 @@ function ligaGPS() {
 function recebeGPS(g) {
   const primeira = !pos;
   erroGPS = ''; bruto = g; pos = { ...filtro.passo(g) }; ultimoFix = g.t;
-  if (primeira && !foco && !traj && !perto(alvoAtual())) seguir = false; // longe da viagem: o mapa fica no roteiro até tocar em localizar
+  if (primeira) {
+    const longe = !perto(proxima() || paradas()[0]);
+    if (longe && seguir && !alvo && !traj && !rascunho) { modoEu = true; camChave = ''; } else if (!longe) modoEu = false;
+    localStorage.setItem('ultima', JSON.stringify({ lat: +g.lat.toFixed(4), lon: +g.lon.toFixed(4), longe }));
+  }
   segueRota(); veChegada(g.t); mandaPosicao(); render();
 }
 // Parado, o iPhone quase não manda posição nova: por isso o relógio também pergunta.
@@ -594,6 +669,7 @@ function aplicaLetra() {
   document.documentElement.style.setProperty('--letra', v);
 }
 aplicaLetra();
+let relogioTela; addEventListener('resize', () => { clearTimeout(relogioTela); relogioTela = setTimeout(render, 120); });
 addEventListener('online', render); addEventListener('offline', render);
 
 let saiu = Date.now();

@@ -75,3 +75,13 @@ test('GPS em qualquer lugar: São Paulo converge e aceita relógio parado', () =
   let p; for (let i = 2; i < 8; i++) p = f.passo({ ...casa, acc: 8, t: i * 1000 });
   assert.ok(distancia(p, casa) < 10);
 });
+
+test('endereço colado da reserva é enxugado até sobrar rua e cidade', async () => {
+  const { variantes, deReverso } = await import('../js/lugares.js');
+  const v = variantes('Pod Times Square, 400 W 42nd St, Suite 12, New York, NY 10036, United States');
+  assert.equal(v[0], 'Pod Times Square, 400 W 42nd St, Suite 12, New York, NY 10036');
+  assert.ok(v.includes('400 W 42nd St, New York, NY'));
+  assert.equal(v.at(-1), 'Pod Times Square');
+  assert.deepEqual(variantes('400 W 42nd St'), ['400 W 42nd St']);
+  assert.equal(deReverso({ display_name: 'x', address: { road: 'Avenida Paulista', house_number: '1578', suburb: 'Bela Vista', city: 'São Paulo' } }).rua, 'Avenida Paulista, 1578');
+});

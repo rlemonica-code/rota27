@@ -1,4 +1,4 @@
-const VERSAO = 'app-9';
+const VERSAO = 'app-10';
 const MAPA = 'mapa';
 const CASCA = ['./', 'index.html', 'app.css', 'config.js', 'js/app.js', 'js/geo.js', 'js/cripto.js', 'js/sync.js', 'js/offline.js', 'js/rotas.js', 'js/telarota.js', 'js/lugares.js',
   'mapa-estilo.json', 'roteiro.enc', 'manifest.webmanifest', 'vendor/maplibre-gl.mjs', 'vendor/maplibre-gl-worker.mjs', 'vendor/maplibre-gl.css',

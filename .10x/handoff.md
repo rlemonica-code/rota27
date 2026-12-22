@@ -1,1 +1,1 @@
-Fase: entrega v9. GPS real em qualquer lugar, busca de lugares, simulação removida. Falta Firebase e avaliação em iPhone.
+Fase: entrega v10. Hotéis por endereço, 'Onde estou' com endereço, câmera confiável. Falta Firebase e confirmação no iPhone.

@@ -31,8 +31,9 @@ a{color:var(--verde)}
 .chapa h1{font-size:1.562rem;line-height:1.1;font-weight:700}
 .chapa p{margin-top:3px;font-size:1.062rem;font-weight:600;line-height:1.25}
 .fecha{flex:none;width:44px;height:44px;margin:-6px -6px -6px auto;font-size:1.75rem;line-height:1;color:#fff}
-#centrar,#buscar{position:fixed;right:14px;bottom:calc(var(--abas) + var(--painel,200px) + 34px);width:50px;height:50px;border-radius:25px;background:var(--papel);color:var(--cinza);display:grid;place-items:center;box-shadow:0 2px 6px rgba(27,36,39,.3)}
-#centrar.on{color:var(--eu)}
+#centrar,#buscar{position:fixed;right:14px;bottom:calc(var(--abas) + var(--painel,200px) + 34px);min-height:48px;padding:3px 16px 0 13px;border-radius:24px;background:#fff;color:#1B2427;display:flex;align-items:center;gap:7px;font-size:1rem;box-shadow:0 2px 6px rgba(27,36,39,.4)}
+#centrar svg,#buscar svg{margin-top:-3px}
+#centrar.on{color:#1667C9}
 #painel{position:fixed;left:0;right:0;bottom:var(--abas);background:var(--papel);border-radius:20px 20px 0 0;padding:16px 18px 12px}
 .entre{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .ok{color:var(--verde);font-weight:700}.mal{color:var(--erro);font-weight:700}
@@ -141,7 +142,6 @@ a{color:var(--verde)}
 @media (prefers-color-scheme:dark){
 :root{--papel:#15201D;--texto:#EAF0ED;--verde:#74D3B5;--cinza:#A8B7B2;--linha:#2D3B37;--suave:#24312D;--hoje:#3A3212;--fio:#2F4A42;--erro:#FFB08A;--agua:#1B2A30}
 #mapa .maplibregl-canvas{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9)}
-#centrar.on{color:#8DBBF2}
 .pino{box-shadow:0 1px 5px #000}
 }
 #painel p:empty{display:none}#painel p:empty+.linha{margin-top:12px}
@@ -171,10 +171,15 @@ a{color:var(--verde)}
 .planejando .opcoes{max-height:24vh}
 @media (max-height:700px){.planejando .guia{display:none}.planejando .modos button{min-height:62px}}
 @media (prefers-color-scheme:dark){.linhaT{box-shadow:0 0 0 1px rgba(255,255,255,.45)}}
-#buscar{right:auto;left:14px;color:var(--verde)}
+#buscar{right:auto;left:14px;color:#00604A}
 #mapa{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .sinal{display:flex;align-items:center;gap:8px;min-height:32px;margin:-8px 0 2px;font-weight:600;font-size:.875rem;color:var(--cinza);text-align:left}
 .sinal i{flex:none;width:11px;height:11px;border-radius:6px;background:#1E9E6A}.sinal.fraco i{background:#C98A00}
 .casa.destino{background:var(--erro);color:var(--papel)}
 #busca{display:grid;gap:10px}#busca input{width:100%;height:52px;border:2px solid var(--cinza);border-radius:12px;padding:3px 14px 0;font-size:1.125rem;font-weight:600;color:var(--texto);background:var(--papel);-webkit-appearance:none}
 #res{margin-top:8px}#res .item{min-height:60px}#res .item>small{flex:none}
+#folha.cheia{margin:0 auto auto;border-radius:0 0 20px 20px;padding-top:calc(var(--topo) + 20px);max-height:100dvh}
+#busca label{font-weight:600}
+.hotel{border-top:1px solid var(--linha);padding:14px 0 18px}.hotel h3{font-size:1rem;color:var(--cinza);font-weight:600}.hotel strong{font-size:1.188rem}.hotel p{margin:2px 0 12px}.hotel>.bt{width:100%}
+.ic{flex:none;width:26px;height:26px;fill:none;stroke:var(--verde);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.item>small.ok{color:var(--verde);font-weight:700;font-size:1rem}
